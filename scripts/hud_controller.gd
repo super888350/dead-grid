@@ -840,7 +840,7 @@ func _build_ui() -> void:
 	_notif_lbl.add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.9))
 	_notif_lbl.add_theme_constant_override("shadow_offset_x", 1)
 	_notif_lbl.add_theme_constant_override("shadow_offset_y", 1)
-	_set_anchored(_notif_lbl, 0.5, 0.0, -260.0, _safe_pad.y + 6.0, 520, 32)
+	_set_anchored(_notif_lbl, 0.5, 0.0, -260.0, _safe_pad.y + 62.0, 520, 32)
 	root.add_child(_notif_lbl)
 
 	_death_banner = Label.new()

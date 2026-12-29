@@ -49,12 +49,12 @@ func _ready() -> void:
 
 func _spawn_intro_horde() -> void:
 	var roster: Array[Dictionary] = [
-		{"arch": "shambler", "pos": Vector3(-3.4, 0.0, -17.5)},
-		{"arch": "shambler", "pos": Vector3(3.6, 0.0, -19.0)},
-		{"arch": "runner", "pos": Vector3(-0.6, 0.0, -23.5)},
-		{"arch": "crawler", "pos": Vector3(5.2, 0.0, -18.2)},
-		{"arch": "riot", "pos": Vector3(-4.6, 0.0, -26.5)},
-		{"arch": "brute", "pos": Vector3(2.4, 0.0, -35.0)}
+		{"arch": "shambler", "pos": Vector3(-3.6, 0.0, -25.0)},
+		{"arch": "shambler", "pos": Vector3(3.8, 0.0, -28.0)},
+		{"arch": "runner", "pos": Vector3(-0.8, 0.0, -36.0)},
+		{"arch": "crawler", "pos": Vector3(5.6, 0.0, -26.5)},
+		{"arch": "riot", "pos": Vector3(-5.0, 0.0, -38.0)},
+		{"arch": "brute", "pos": Vector3(2.0, 0.0, -48.0)}
 	]
 	for item in roster:
 		var z := ZombieAI.new()

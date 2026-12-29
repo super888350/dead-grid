@@ -72,12 +72,18 @@ func _init_materials() -> void:
 	_foliage_mat = MeshFactory.make_cel_material(Color(0.32, 0.36, 0.22), 0.9, Color.BLACK, 0.0, 0.022)
 	_sign_green_mat = MeshFactory.make_cel_material(Color(0.14, 0.42, 0.28), 0.52, Color(0.08, 0.22, 0.14), 0.25, 0.02)
 
+	var d_idx: int = 0
 	for col in [Color(0.31, 0.35, 0.41), Color(0.28, 0.31, 0.36), Color(0.36, 0.35, 0.4), Color(0.24, 0.29, 0.35)]:
-		_downtown_mats.append(MeshFactory.make_cel_material(col, 0.84, Color.BLACK, 0.0, 0.032))
+		_downtown_mats.append(MeshFactory.make_facade_material(col, 0.34, d_idx % 2 == 0, 10 + d_idx))
+		d_idx += 1
+	var s_idx: int = 0
 	for col in [Color(0.48, 0.43, 0.37), Color(0.44, 0.36, 0.32), Color(0.52, 0.46, 0.39), Color(0.39, 0.42, 0.38)]:
-		_suburban_mats.append(MeshFactory.make_cel_material(col, 0.88, Color.BLACK, 0.0, 0.03))
+		_suburban_mats.append(MeshFactory.make_facade_material(col, 0.26, true, 30 + s_idx))
+		s_idx += 1
+	var i_idx: int = 0
 	for col in [Color(0.35, 0.34, 0.33), Color(0.4, 0.35, 0.3), Color(0.31, 0.33, 0.34), Color(0.43, 0.39, 0.35)]:
-		_industrial_mats.append(MeshFactory.make_cel_material(col, 0.86, Color.BLACK, 0.0, 0.032))
+		_industrial_mats.append(MeshFactory.make_facade_material(col, 0.16, true, 50 + i_idx))
+		i_idx += 1
 
 	for col in [Color(0.68, 0.22, 0.2), Color(0.2, 0.44, 0.54), Color(0.66, 0.46, 0.18), Color(0.24, 0.46, 0.32)]:
 		_awning_mats.append(MeshFactory.make_cel_material(col, 0.78, Color.BLACK, 0.0, 0.02))
@@ -359,8 +365,11 @@ func _populate_landmark(chunk: Node3D, kind: String, rng: RandomNumberGenerator)
 			truck.rotation.y = -0.4
 			chunk.add_child(truck)
 			# Starter Workbench marker near the gas station
-			var wb_mat: ShaderMaterial = MeshFactory.make_cel_material(Color(0.28, 0.85, 1.0), 0.35, Color(0.2, 0.8, 1.0), 1.4, 0.024)
-			var wb: MeshInstance3D = MeshFactory.add_box(chunk, Vector3(1.8, 1.1, 1.0), Vector3(-6.0, 0.55, -2.5), wb_mat, Vector3.ZERO, true)
+			var wb_mat: ShaderMaterial = MeshFactory.make_cel_material(Color(0.18, 0.24, 0.3), 0.55, Color.BLACK, 0.0, 0.015)
+			var wb_trim: ShaderMaterial = MeshFactory.make_cel_material(Color(0.16, 0.78, 0.94), 0.2, Color(0.14, 0.76, 0.92), 0.9, 0.0)
+			var wb: MeshInstance3D = MeshFactory.add_box(chunk, Vector3(1.9, 0.95, 1.0), Vector3(-6.0, 0.48, -2.5), wb_mat, Vector3.ZERO, true)
+			MeshFactory.add_box(wb, Vector3(2.0, 0.1, 1.1), Vector3(0.0, 0.48, 0.0), _wood_mat)
+			MeshFactory.add_box(wb, Vector3(1.85, 0.06, 0.08), Vector3(0.0, 0.42, 0.54), wb_trim)
 			wb.add_to_group("workbenches")
 			# Gas station perimeter storytelling (leave center & truck lane wide open!)
 			_add_jersey_barrier(chunk, Vector3(-16.5, 0.16, -1.0), 0.18)

@@ -55,8 +55,9 @@ func _setup_environment() -> void:
 	env.fog_density = 0.011
 	env.fog_sky_affect = 0.55
 	env.glow_enabled = true
-	env.glow_intensity = 0.58
-	env.glow_bloom = 0.22
+	env.glow_intensity = 0.22
+	env.glow_bloom = 0.02
+	env.glow_hdr_threshold = 1.65
 	world_env.environment = env
 	add_child(world_env)
 

@@ -201,8 +201,8 @@ var _subtitle_lbl: Label
 var _skip_btn: Button
 var _card_tween: Tween
 var _safe_bottom: float = 16.0
-var _card_rest_top: float = -214.0
-var _card_height: float = 70.0
+var _card_rest_top: float = 12.0
+var _card_height: float = 58.0
 
 
 func _ready() -> void:
@@ -739,16 +739,15 @@ func _on_notification_pushed(text: String, _color: Color) -> void:
 # --- Radio Subtitle & Speaker Card UI ---
 
 func _build_ui() -> void:
-	_safe_bottom = 16.0
+	var safe_top: float = 12.0
 	if DisplayServer.get_name() != "headless":
 		var safe: Rect2i = DisplayServer.get_display_safe_area()
 		var win_sz: Vector2i = DisplayServer.window_get_size()
 		if safe.size.y > 0 and win_sz.y > 0:
-			var bottom_px: int = maxi(0, win_sz.y - (safe.position.y + safe.size.y))
-			_safe_bottom = maxf(16.0, float(bottom_px) * (720.0 / float(win_sz.y)))
+			safe_top = maxf(12.0, float(safe.position.y) * (720.0 / float(win_sz.y)) + 8.0)
 
-	# Positioned cleanly ABOVE the bottom-center mobile weapon pill (80px) AND interact button (132px)
-	_card_rest_top = -(_safe_bottom + 214.0)
+	# Positioned cleanly at top-center so the 3D survivor & street remain completely unobstructed
+	_card_rest_top = safe_top
 
 	_root = Control.new()
 	_root.name = "VoiceDialogueRoot"
@@ -761,12 +760,12 @@ func _build_ui() -> void:
 	_card.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_card.anchor_left = 0.5
 	_card.anchor_right = 0.5
-	_card.anchor_top = 1.0
-	_card.anchor_bottom = 1.0
-	_card.offset_left = -260.0
-	_card.offset_right = 260.0
-	_card.offset_top = _card_rest_top + 18.0
-	_card.offset_bottom = _card_rest_top + 18.0 + _card_height
+	_card.anchor_top = 0.0
+	_card.anchor_bottom = 0.0
+	_card.offset_left = -225.0
+	_card.offset_right = 225.0
+	_card.offset_top = 12.0
+	_card.offset_bottom = 68.0
 	_card.modulate = Color(1.0, 1.0, 1.0, 0.0)
 	_card.visible = false
 
@@ -945,15 +944,15 @@ func _hide_card(immediate: bool) -> void:
 		_card_tween.kill()
 	if immediate:
 		_card.modulate.a = 0.0
-		_card.offset_top = _card_rest_top + 18.0
-		_card.offset_bottom = _card_rest_top + 18.0 + _card_height
+		_card.offset_top = _card_rest_top - 16.0
+		_card.offset_bottom = _card_rest_top - 16.0 + _card_height
 		_card.visible = false
 		return
 	_card_tween = create_tween()
 	_card_tween.set_parallel(true)
-	_card_tween.tween_property(_card, "modulate:a", 0.0, 0.28).set_ease(Tween.EASE_IN).set_trans(Tween.TRANS_QUAD)
-	_card_tween.tween_property(_card, "offset_top", _card_rest_top + 16.0, 0.28).set_ease(Tween.EASE_IN).set_trans(Tween.TRANS_QUAD)
-	_card_tween.tween_property(_card, "offset_bottom", _card_rest_top + 16.0 + _card_height, 0.28).set_ease(Tween.EASE_IN).set_trans(Tween.TRANS_QUAD)
+	_card_tween.tween_property(_card, "modulate:a", 0.0, 0.26).set_ease(Tween.EASE_IN).set_trans(Tween.TRANS_QUAD)
+	_card_tween.tween_property(_card, "offset_top", _card_rest_top - 14.0, 0.28).set_ease(Tween.EASE_IN).set_trans(Tween.TRANS_QUAD)
+	_card_tween.tween_property(_card, "offset_bottom", _card_rest_top - 14.0 + _card_height, 0.28).set_ease(Tween.EASE_IN).set_trans(Tween.TRANS_QUAD)
 	_card_tween.chain().tween_callback(func() -> void:
 		if not _is_playing and is_instance_valid(_card):
 			_card.visible = false

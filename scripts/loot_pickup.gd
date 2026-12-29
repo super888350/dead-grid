@@ -34,10 +34,13 @@ func _ready() -> void:
 	var col: Color = _get_color()
 	_build_silhouette(col)
 
-	# Glowing base ring for high readability at dusk/night
-	var ring_r: float = 1.05 if loot_type in ["quest_item", "dropped_bag", "supply_crate"] else 0.78
-	var ring_mat: ShaderMaterial = MeshFactory.make_cel_material(col, 0.1, col, 2.5, 0.0)
-	_ring_mesh = MeshFactory.add_cyl(self, ring_r, ring_r + 0.06, 0.05, Vector3(0.0, 0.04, 0.0), ring_mat, 16)
+	# Subtle colored ground halo for readability without blinding white blowout
+	var ring_r: float = 0.96 if loot_type in ["quest_item", "dropped_bag", "supply_crate"] else 0.72
+	var ring_mat := StandardMaterial3D.new()
+	ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	ring_mat.albedo_color = Color(col.r, col.g, col.b, 0.42)
+	_ring_mesh = MeshFactory.add_cyl(self, ring_r, ring_r + 0.05, 0.03, Vector3(0.0, 0.03, 0.0), ring_mat, 18)
 
 	if loot_type in ["quest_item", "dropped_bag", "supply_crate"]:
 		_omni_light = OmniLight3D.new()

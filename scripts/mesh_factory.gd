@@ -74,12 +74,95 @@ static func make_cel_material(
 	mat.set_shader_parameter("albedo_color", color)
 	mat.set_shader_parameter("roughness_val", roughness)
 	mat.set_shader_parameter("metallic_val", metallic)
+	var clamped_emission: float = minf(emission_energy, 1.35)
 	mat.set_shader_parameter("emission_color", emission)
-	mat.set_shader_parameter("emission_energy", emission_energy)
+	mat.set_shader_parameter("emission_energy", clamped_emission)
 	mat.set_shader_parameter("rim_color", rim_color)
-	mat.set_shader_parameter("rim_strength", rim_strength)
+	mat.set_shader_parameter("rim_strength", rim_strength * 0.85)
 	if outline_thickness > 0.0:
-		mat.next_pass = get_outline_material(outline_thickness)
+		# Subtle clean outline so low-poly forms read crisp without jagged box cracks
+		mat.next_pass = get_outline_material(minf(outline_thickness * 0.45, 0.013))
+	return mat
+
+
+static var _facade_mat_cache: Dictionary = {}
+
+
+static func make_facade_material(base_col: Color, lit_chance: float = 0.28, warm_tint: bool = true, seed_val: int = 1) -> StandardMaterial3D:
+	var key: String = "%d_%d_%d_%d_%d" % [int(base_col.r * 20.0), int(base_col.g * 20.0), int(base_col.b * 20.0), 1 if warm_tint else 0, seed_val % 4]
+	if _facade_mat_cache.has(key):
+		return _facade_mat_cache[key] as StandardMaterial3D
+
+	var w: int = 128
+	var h: int = 128
+	var img := Image.create(w, h, false, Image.FORMAT_RGBA8)
+	var em_img := Image.create(w, h, false, Image.FORMAT_RGBA8)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_val * 9973 + 17
+
+	# Concrete/brick wall base with subtle weathering gradient & mortar seams
+	for y in range(h):
+		var vy: float = float(y) / float(h)
+		var grime: float = 0.78 + vy * 0.22
+		for x in range(w):
+			var n: float = rng.randf_range(-0.04, 0.04)
+			var panel: float = -0.05 if (y % 32 == 0 or x % 32 == 0) else 0.0
+			var c := Color(
+				clampf(base_col.r * grime + n + panel, 0.04, 1.0),
+				clampf(base_col.g * grime + n + panel, 0.04, 1.0),
+				clampf(base_col.b * grime + n + panel, 0.04, 1.0),
+				1.0
+			)
+			img.set_pixel(x, y, c)
+			em_img.set_pixel(x, y, Color.BLACK)
+
+	# 4x4 grid of recessed 3D-looking framed windows with sills & dark/lit glass
+	var cols: int = 4
+	var rows: int = 4
+	var cell_w: int = w / cols
+	var cell_h: int = h / rows
+	for ry in range(rows):
+		for cx in range(cols):
+			var wx0: int = cx * cell_w + 6
+			var wx1: int = (cx + 1) * cell_w - 6
+			var wy0: int = ry * cell_h + 6
+			var wy1: int = (ry + 1) * cell_h - 6
+			var is_lit: bool = rng.randf() < lit_chance
+			var is_broken: bool = (not is_lit) and rng.randf() < 0.22
+			var win_col: Color
+			var em_col := Color.BLACK
+			if is_lit:
+				win_col = Color(0.95, 0.76, 0.42) if warm_tint else Color(0.55, 0.82, 0.96)
+				em_col = win_col * 0.65
+			elif is_broken:
+				win_col = Color(0.05, 0.05, 0.07)
+			else:
+				win_col = Color(0.11, 0.16, 0.23)
+
+			for yy in range(wy0 - 2, wy1 + 2):
+				for xx in range(wx0 - 2, wx1 + 2):
+					if xx < wx0 or xx >= wx1 or yy < wy0 or yy >= wy1:
+						# Recessed dark window frame + bright bottom sill
+						var fc := base_col.lightened(0.14) if yy >= wy1 else base_col.darkened(0.45)
+						img.set_pixel(clampi(xx, 0, w - 1), clampi(yy, 0, h - 1), fc)
+					else:
+						var grad: float = 0.78 + 0.28 * (1.0 - float(yy - wy0) / float(maxi(1, wy1 - wy0)))
+						img.set_pixel(xx, yy, Color(win_col.r * grad, win_col.g * grad, win_col.b * grad, 1.0))
+						em_img.set_pixel(xx, yy, em_col * grad)
+
+	var tex := ImageTexture.create_from_image(img)
+	var em_tex := ImageTexture.create_from_image(em_img)
+	var mat := StandardMaterial3D.new()
+	mat.albedo_texture = tex
+	mat.roughness = 0.82
+	mat.metallic = 0.05
+	mat.emission_enabled = true
+	mat.emission_texture = em_tex
+	mat.emission_energy_multiplier = 0.85
+	mat.uv1_triplanar = true
+	mat.uv1_world_triplanar = false
+	mat.uv1_scale = Vector3(0.09, 0.09, 0.09)
+	_facade_mat_cache[key] = mat
 	return mat
 
 
@@ -1131,12 +1214,12 @@ static func build_gas_station() -> Node3D:
 	for i: int in range(4):
 		add_box(root, Vector3(2.8, 0.22, 0.14), Vector3(-1.4, 0.5 + float(i) * 0.42, -3.55), wood, Vector3(0.0, 0.0, 0.08 * (float(i) - 1.5)), true)
 
-	# Glowing "GAS" canopy sign + tall roadside pylon sign
+	# Glowing "GAS" canopy sign + tall roadside pylon sign moved cleanly to far-left edge
 	add_box(root, Vector3(3.6, 1.4, 0.35), Vector3(-6.0, 5.68, 4.9), metal)
-	add_box(root, Vector3(3.15, 1.04, 0.42), Vector3(-6.0, 5.68, 4.92), neon)
-	add_cyl(root, 0.2, 0.24, 7.6, Vector3(1.6, 3.8, 4.8), metal, 8)
-	add_box(root, Vector3(2.8, 1.9, 0.38), Vector3(1.6, 6.8, 4.8), metal)
-	add_box(root, Vector3(2.4, 1.5, 0.44), Vector3(1.6, 6.8, 4.8), neon)
+	add_box(root, Vector3(3.15, 1.04, 0.42), Vector3(-6.0, 5.68, 4.92), make_cel_material(Color(0.88, 0.28, 0.14), 0.2, Color(0.95, 0.36, 0.14), 1.05, 0.0))
+	add_cyl(root, 0.2, 0.24, 7.6, Vector3(-13.2, 3.8, 4.8), metal, 8)
+	add_box(root, Vector3(2.8, 1.9, 0.38), Vector3(-13.2, 6.8, 4.8), metal)
+	add_box(root, Vector3(2.4, 1.5, 0.44), Vector3(-13.2, 6.8, 4.8), make_cel_material(Color(0.92, 0.32, 0.16), 0.2, Color(0.96, 0.4, 0.16), 1.0, 0.0))
 
 	# Safehouse storytelling debris (oil drums + crate)
 	var drum1 := build_oil_drum(Color(0.68, 0.22, 0.18), false)
