@@ -1,0 +1,48 @@
+; Engine configuration file.
+; Dead Grid — 3D Open-World Zombie Survival (Android / Godot 4)
+
+config_version=5
+
+[application]
+
+config/name="Dead Grid"
+config/description="3D open-world zombie survival game with comic low-poly visuals, moody day/night weather, switchable cameras, drivable vehicles, and mobile twin-stick controls."
+run/main_scene="res://scenes/main.tscn"
+config/features=PackedStringArray("4.4", "Mobile")
+config/icon="res://icon.svg"
+
+[autoload]
+
+GameState="*res://scripts/autoload/game_state.gd"
+AudioSynth="*res://scripts/autoload/audio_synth.gd"
+VoiceDialogue="*res://scripts/autoload/voice_dialogue.gd"
+
+[display]
+
+window/size/viewport_width=1280
+window/size/viewport_height=720
+window/size/window_width_override=1280
+window/size/window_height_override=720
+window/handheld/orientation=0
+window/stretch/mode="canvas_items"
+window/stretch/aspect="expand"
+
+[input_devices]
+
+pointing/emulate_touch_from_mouse=false
+pointing/emulate_mouse_from_touch=true
+
+[physics]
+
+3d/physics_engine="DEFAULT"
+
+[rendering]
+
+renderer/rendering_method="mobile"
+renderer/rendering_method.mobile="mobile"
+textures/vram_compression/import_etc2_astc=true
+anti_aliasing/quality/msaa_3d=1
+environment/defaults/default_clear_color=Color(0.05, 0.06, 0.1, 1)
+lights_and_shadows/directional_shadow/soft_shadow_filter_quality=1
+lights_and_shadows/directional_shadow/size=2048
+lights_and_shadows/directional_shadow/size.mobile=1024

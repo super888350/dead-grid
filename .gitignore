@@ -1,0 +1,15 @@
+# Godot 4 cache & import artifacts
+.godot/
+.import/
+*.translation
+
+# Build outputs (APKs are published via GitHub Releases)
+build/
+*.apk
+*.aab
+*.idsig
+
+# Local editor/OS files
+.DS_Store
+Thumbs.db
+*.tmp

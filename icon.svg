@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#14192d"/>
+      <stop offset="65%" stop-color="#2e2742"/>
+      <stop offset="100%" stop-color="#d86b35"/>
+    </linearGradient>
+    <linearGradient id="beam" x1="0" y1="0" x2="1" y2="0.4">
+      <stop offset="0%" stop-color="#fff0a8" stop-opacity="0.9"/>
+      <stop offset="100%" stop-color="#fff0a8" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <rect width="256" height="256" rx="44" fill="url(#sky)"/>
+  <!-- City Grid Silhouette -->
+  <path d="M0 176 L0 120 L28 120 L28 136 L44 136 L44 92 L72 92 L72 142 L96 142 L96 108 L120 108 L120 148 L158 148 L158 112 L188 112 L188 138 L212 138 L212 88 L240 88 L240 130 L256 130 L256 176 Z" fill="#10131e"/>
+  <!-- Road grid -->
+  <path d="M0 176 L256 176 L256 256 L0 256 Z" fill="#1c2130"/>
+  <path d="M128 176 L108 256 M128 176 L148 256" stroke="#394054" stroke-width="4" stroke-linecap="round"/>
+  <path d="M128 186 L128 248" stroke="#f0c36a" stroke-width="5" stroke-dasharray="12 10"/>
+  <!-- Flashlight beam -->
+  <polygon points="94,162 246,120 246,192" fill="url(#beam)"/>
+  <!-- Biohazard / Dead Grid crosshair reticle -->
+  <circle cx="128" cy="116" r="56" fill="none" stroke="#ff5247" stroke-width="7" opacity="0.92"/>
+  <line x1="128" y1="42" x2="128" y2="74" stroke="#ff5247" stroke-width="7" stroke-linecap="round"/>
+  <line x1="128" y1="158" x2="128" y2="190" stroke="#ff5247" stroke-width="7" stroke-linecap="round"/>
+  <line x1="54" y1="116" x2="86" y2="116" stroke="#ff5247" stroke-width="7" stroke-linecap="round"/>
+  <line x1="170" y1="116" x2="202" y2="116" stroke="#ff5247" stroke-width="7" stroke-linecap="round"/>
+  <text x="128" y="128" font-family="sans-serif" font-weight="900" font-size="38" fill="#ffffff" stroke="#0d0f18" stroke-width="5" paint-order="stroke" text-anchor="middle" letter-spacing="3">DG</text>
+</svg>
