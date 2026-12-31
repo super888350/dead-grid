@@ -5,6 +5,8 @@ extends CharacterBody3D
 
 enum CameraMode { THIRD_PERSON, FIRST_PERSON, ISOMETRIC }
 
+const SLASH_ARC_SHADER := preload("res://shaders/slash_arc.gdshader")
+
 signal interact_context_changed(text: String)
 signal vehicle_mode_changed(in_vehicle: bool, vehicle: VehicleController)
 signal camera_mode_changed(mode_name: String)
@@ -58,6 +60,7 @@ var _pitch: float = -0.14
 var _iso_yaw: float = 0.785
 var _anim_t: float = 0.0
 var _bob_t: float = 0.0
+var _scarf_t: float = 0.0
 var _hurt_flash: float = 0.0
 var _recoil_pitch_kick: float = 0.0
 var _recoil_yaw_kick: float = 0.0
@@ -66,7 +69,30 @@ var _gun_kick_z: float = 0.0
 var _gun_kick_pitch: float = 0.0
 var _hitstop_timer: float = 0.0
 var _sprint_blend: float = 0.0
+var _crouch_blend: float = 0.0
 var _aim_assist_friction: float = 1.0
+
+# v0.4.0 Anime dash & crescent slash arc
+var is_dashing: bool = false
+var _dash_timer: float = 0.0
+var _dash_cd: float = 0.0
+var _dash_dir: Vector3 = Vector3.ZERO
+var _invuln_timer: float = 0.0
+var _dash_fov_boost: float = 0.0
+var _dash_roll: float = 0.0
+var _slash_arc_mesh: MeshInstance3D
+var _slash_arc_mat: ShaderMaterial
+var _slash_arc_timer: float = 0.0
+var _slash_arc_dur: float = 0.24
+var _dash_particles: CPUParticles3D
+var _torso_base_y: float = 1.02
+var _head_base_y: float = 1.54
+var _backpack_base_y: float = 1.06
+var _head_direct_child: bool = true
+var _backpack_direct_child: bool = true
+var _scarf_base_rots: Array[Vector3] = []
+var _vis_base_scale: Vector3 = Vector3.ONE
+var _impact_pop: float = 0.0
 
 var active_vehicle: VehicleController = null
 var _nearby_interact_kind: String = ""
@@ -98,6 +124,65 @@ func _ready() -> void:
 	_rig = MeshFactory.build_survivor_rig()
 	add_child(_rig["root"])
 	_bat_node = _rig.get("bat") as Node3D
+	var vis_init := _rig.get("root") as Node3D
+	if vis_init != null:
+		_vis_base_scale = vis_init.scale
+	var torso_init := _rig.get("torso") as Node3D
+	if torso_init != null:
+		_torso_base_y = torso_init.position.y
+	var head_init := _rig.get("head") as Node3D
+	if head_init != null:
+		_head_base_y = head_init.position.y
+		_head_direct_child = (head_init.get_parent() == vis_init)
+	var pack_init := _rig.get("backpack") as Node3D
+	if pack_init != null:
+		_backpack_base_y = pack_init.position.y
+		_backpack_direct_child = (pack_init.get_parent() == vis_init)
+	if _rig.has("scarf_segments") and _rig["scarf_segments"] is Array:
+		for seg_v in (_rig["scarf_segments"] as Array):
+			if seg_v is Node3D:
+				_scarf_base_rots.append((seg_v as Node3D).rotation)
+
+	# Stylized anime crescent melee slash ribbon
+	_slash_arc_mesh = MeshInstance3D.new()
+	var sq := QuadMesh.new()
+	sq.size = Vector2(2.75, 2.75)
+	_slash_arc_mat = ShaderMaterial.new()
+	_slash_arc_mat.shader = SLASH_ARC_SHADER
+	_slash_arc_mat.set_shader_parameter("core_color", Color(1.0, 0.96, 0.84, 1.0))
+	_slash_arc_mat.set_shader_parameter("edge_color", Color(1.0, 0.34, 0.46, 0.95))
+	_slash_arc_mat.set_shader_parameter("progress", 0.0)
+	_slash_arc_mat.set_shader_parameter("arc_power", 1.8)
+	_slash_arc_mat.set_shader_parameter("intensity", 1.25)
+	_slash_arc_mat.set_shader_parameter("flip_uv", false)
+	_slash_arc_mesh.mesh = sq
+	_slash_arc_mesh.material_override = _slash_arc_mat
+	_slash_arc_mesh.position = Vector3(0.0, 1.18, -1.25)
+	_slash_arc_mesh.rotation = Vector3(-PI * 0.5 + 0.16, 0.0, 0.0)
+	_slash_arc_mesh.visible = false
+	add_child(_slash_arc_mesh)
+
+	# Crisp crimson/white anime dash burst particles
+	_dash_particles = CPUParticles3D.new()
+	_dash_particles.one_shot = true
+	_dash_particles.explosiveness = 0.92
+	_dash_particles.amount = 14
+	_dash_particles.lifetime = 0.34
+	_dash_particles.emitting = false
+	var db := BoxMesh.new()
+	db.size = Vector3(0.11, 0.11, 0.28)
+	var dmat := StandardMaterial3D.new()
+	dmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	dmat.albedo_color = Color(1.0, 0.42, 0.52)
+	db.material = dmat
+	_dash_particles.mesh = db
+	_dash_particles.direction = Vector3(0.0, 0.15, 1.0).normalized()
+	_dash_particles.spread = 32.0
+	_dash_particles.initial_velocity_min = 3.0
+	_dash_particles.initial_velocity_max = 6.5
+	_dash_particles.gravity = Vector3.ZERO
+	_dash_particles.position = Vector3(0.0, 1.05, 0.35)
+	add_child(_dash_particles)
 
 	_cam_pivot = Node3D.new()
 	_cam_pivot.position = Vector3(0, 1.55, 0)
@@ -459,6 +544,51 @@ func _find_explosive_barrel(collider: Object) -> Node:
 	return null
 
 
+func perform_dash() -> bool:
+	if active_vehicle != null or _is_in_title_screen():
+		return false
+	if is_dashing or _dash_cd > 0.0 or GameState.stamina < 18.0:
+		return false
+	GameState.stamina = maxf(0.0, GameState.stamina - 18.0)
+	is_dashing = true
+	_dash_timer = 0.24
+	_dash_cd = 1.10
+	_invuln_timer = 0.28
+	_dash_fov_boost = 7.0
+	var basis_yaw: float = _iso_yaw if camera_mode == CameraMode.ISOMETRIC else _yaw
+	var fwd := Vector3(-sin(basis_yaw), 0.0, -cos(basis_yaw))
+	var right := Vector3(cos(basis_yaw), 0.0, -sin(basis_yaw))
+	var input_dir: Vector3 = right * move_input.x + fwd * move_input.y
+	if input_dir.length() > 0.15:
+		_dash_dir = input_dir.normalized()
+	else:
+		_dash_dir = fwd.normalized()
+	var local_side: float = clampf(move_input.x, -1.0, 1.0)
+	_dash_roll = -local_side * 0.085 if absf(local_side) > 0.1 else 0.045
+	_shake = minf(0.32, _shake + 0.14)
+	_impact_pop = 0.09
+	if _dash_particles != null:
+		_dash_particles.restart()
+		_dash_particles.emitting = true
+	_play_sfx_with_fallback("dash_whoosh", "melee", -2.5, 0.1)
+	if GameState.has_method("emit_dash_triggered"):
+		GameState.emit_dash_triggered()
+	return true
+
+
+func get_dash_cooldown_ratio() -> float:
+	if _dash_cd <= 0.0:
+		return 0.0
+	return clampf(_dash_cd / 1.10, 0.0, 1.0)
+
+
+func _play_sfx_with_fallback(key: String, fallback_key: String, volume_db: float = -4.0, jitter: float = 0.08) -> void:
+	if AudioSynth.has_method("has_sfx") and bool(AudioSynth.call("has_sfx", key)):
+		AudioSynth.play(key, volume_db, jitter)
+	else:
+		AudioSynth.play(fallback_key, volume_db, jitter)
+
+
 func _unhandled_input(event: InputEvent) -> void:
 	# Desktop fallback controls for quick testing in editor
 	if event is InputEventMouseMotion and Input.get_mouse_mode() == Input.MOUSE_MODE_CAPTURED:
@@ -473,6 +603,8 @@ func _unhandled_input(event: InputEvent) -> void:
 				KEY_E: trigger_interact()
 				KEY_G: throw_current()
 				KEY_V: perform_melee()
+				KEY_SPACE: perform_dash()
+				KEY_SHIFT: perform_dash()
 				KEY_Q: GameState.cycle_weapon(1)
 				KEY_ESCAPE:
 					Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE if Input.get_mouse_mode() == Input.MOUSE_MODE_CAPTURED else Input.MOUSE_MODE_CAPTURED)
@@ -500,7 +632,9 @@ func _physics_process(delta: float) -> void:
 
 	# Character movement relative to camera yaw
 	var speed: float = 5.6
-	if GameState.is_crouching:
+	if is_dashing:
+		speed = 17.5
+	elif GameState.is_crouching:
 		speed = 3.1
 	elif is_sprinting and GameState.stamina > 6.0 and move_input.length() > 0.2:
 		speed = 8.4
@@ -515,8 +649,12 @@ func _physics_process(delta: float) -> void:
 	if move_dir.length() > 1.0:
 		move_dir = move_dir.normalized()
 
-	velocity.x = move_dir.x * speed + _melee_lunge.x
-	velocity.z = move_dir.z * speed + _melee_lunge.z
+	if is_dashing:
+		velocity.x = _dash_dir.x * speed + _melee_lunge.x * 0.35
+		velocity.z = _dash_dir.z * speed + _melee_lunge.z * 0.35
+	else:
+		velocity.x = move_dir.x * speed + _melee_lunge.x
+		velocity.z = move_dir.z * speed + _melee_lunge.z
 	_melee_lunge = _melee_lunge.lerp(Vector3.ZERO, minf(1.0, delta * 11.0))
 	if not is_on_floor():
 		velocity.y -= 20.0 * delta
@@ -531,9 +669,9 @@ func _physics_process(delta: float) -> void:
 
 	# Footstep & noise meter
 	var spd: float = Vector2(velocity.x, velocity.z).length()
-	var wants_sprint_pose: bool = is_sprinting and spd > 5.8 and not is_firing and not is_ads
+	var wants_sprint_pose: bool = (is_sprinting and spd > 5.8 and not is_firing and not is_ads) or is_dashing
 	_sprint_blend = lerpf(_sprint_blend, 1.0 if wants_sprint_pose else 0.0, minf(1.0, delta * 10.0))
-	if spd > 1.0:
+	if spd > 1.0 and not is_dashing:
 		var foot_noise: float = 4.0 if GameState.is_crouching else (16.0 if is_sprinting else 9.0)
 		GameState.noise_level = maxf(GameState.noise_level, foot_noise)
 		_step_timer -= delta
@@ -587,6 +725,27 @@ func _update_timers(delta: float) -> void:
 	_hurt_flash = maxf(0.0, _hurt_flash - delta * 3.0)
 	_shake = maxf(0.0, _shake - delta * 2.1)
 	_hitstop_timer = maxf(0.0, _hitstop_timer - delta)
+	_invuln_timer = maxf(0.0, _invuln_timer - delta)
+	_dash_cd = maxf(0.0, _dash_cd - delta)
+	_impact_pop = lerpf(_impact_pop, 0.0, minf(1.0, delta * 18.0))
+	_dash_fov_boost = lerpf(_dash_fov_boost, 0.0, minf(1.0, delta * 8.5))
+	_dash_roll = lerpf(_dash_roll, 0.0, minf(1.0, delta * 9.0))
+
+	if _dash_timer > 0.0:
+		_dash_timer -= delta
+		if _dash_timer <= 0.0:
+			is_dashing = false
+
+	# Animate anime crescent melee slash arc
+	if _slash_arc_timer > 0.0 and _slash_arc_mesh != null and _slash_arc_mat != null:
+		_slash_arc_timer -= delta
+		var p: float = clampf(1.0 - (_slash_arc_timer / maxf(0.01, _slash_arc_dur)), 0.0, 1.0)
+		_slash_arc_mat.set_shader_parameter("progress", p)
+		var sc: float = lerpf(0.88, 1.18, p)
+		_slash_arc_mesh.scale = Vector3(sc, sc, sc)
+		_slash_arc_mesh.visible = (_slash_arc_timer > 0.0)
+	elif _slash_arc_mesh != null and _slash_arc_mesh.visible:
+		_slash_arc_mesh.visible = false
 
 	# Recoil & bloom smooth spring recovery
 	_recoil_pitch_kick = lerpf(_recoil_pitch_kick, 0.0, minf(1.0, delta * 11.5))
@@ -603,9 +762,9 @@ func _update_timers(delta: float) -> void:
 	if _muzzle_timer > 0.0:
 		_muzzle_timer -= delta
 		if _muzzle_timer > 0.0:
-			_muzzle_light.light_energy = 7.2 * active_muzzle_scale
+			_muzzle_light.light_energy = 6.2 * active_muzzle_scale
 			_muzzle_flash_mesh.visible = true
-			_muzzle_flash_mesh.scale = Vector3.ONE * active_muzzle_scale * randf_range(0.85, 1.25)
+			_muzzle_flash_mesh.scale = Vector3.ONE * active_muzzle_scale * randf_range(0.88, 1.3)
 			_muzzle_flash_mesh.rotation.z = randf() * TAU
 		else:
 			_muzzle_light.light_energy = 0.0
@@ -621,18 +780,18 @@ func _update_timers(delta: float) -> void:
 		_reload_timer -= delta
 		is_reloading = true
 		var prog: float = get_reload_progress()
-		if prog < 0.35:
+		if prog < 0.40:
 			_reload_stage = "MAG OUT"
-		elif prog < 0.80:
+		elif prog < 0.84:
 			_reload_stage = "MAG IN"
 			if not _reload_mid_cue_done:
 				_reload_mid_cue_done = true
-				AudioSynth.play("reload", -9.0, 0.12)
+				_play_sfx_with_fallback("ui_click", "shell_clink", -11.0, 0.08)
 		else:
 			_reload_stage = "CHAMBER"
 			if not _reload_end_cue_done:
 				_reload_end_cue_done = true
-				AudioSynth.play("empty_click", -8.0, 0.08)
+				AudioSynth.play("shell_clink", -11.5, 0.06)
 		if _reload_timer <= 0.0:
 			_finish_reload()
 
@@ -653,16 +812,93 @@ func _animate_survivor(delta: float, speed: float) -> void:
 	vis.visible = (camera_mode != CameraMode.FIRST_PERSON) and (active_vehicle == null)
 	if not vis.visible:
 		return
-	var leg_l: Node3D = _rig["leg_l"] as Node3D
-	var leg_r: Node3D = _rig["leg_r"] as Node3D
-	if speed > 0.2:
-		_anim_t += delta * (speed * 2.1)
-		leg_l.rotation.x = sin(_anim_t) * 0.65
-		leg_r.rotation.x = -sin(_anim_t) * 0.65
+
+	var leg_l: Node3D = _rig.get("leg_l") as Node3D
+	var leg_r: Node3D = _rig.get("leg_r") as Node3D
+	var arm_l: Node3D = _rig.get("arm_l") as Node3D
+	var torso: Node3D = _rig.get("torso") as Node3D
+	var head: Node3D = _rig.get("head") as Node3D
+	var backpack: Node3D = _rig.get("backpack") as Node3D
+
+	var is_crouch: bool = GameState.is_crouching and not is_dashing
+	_crouch_blend = lerpf(_crouch_blend, 1.0 if is_crouch else 0.0, minf(1.0, delta * 12.0))
+	var moving: bool = speed > 0.25 and not is_dashing
+
+	# Idle breathing & walk/sprint bounce
+	if moving:
+		_anim_t += delta * (speed * 2.05)
 	else:
-		leg_l.rotation.x = lerpf(leg_l.rotation.x, 0.0, minf(1.0, delta * 10.0))
-		leg_r.rotation.x = lerpf(leg_r.rotation.x, 0.0, minf(1.0, delta * 10.0))
-	vis.scale.y = lerpf(vis.scale.y, 0.72 if GameState.is_crouching else 1.0, minf(1.0, delta * 10.0))
+		_anim_t += delta * 2.4
+	var bounce_y: float = absf(sin(_anim_t)) * (0.085 if is_sprinting else 0.045) if moving else sin(_anim_t) * 0.018
+	var crouch_drop: float = -0.24 * _crouch_blend
+	var dash_dip: float = -0.10 if is_dashing else 0.0
+
+	# Legs stride + real bent-knee crouch stance (never squash vis.scale.y flat!)
+	if is_dashing:
+		if leg_l != null: leg_l.rotation.x = lerpf(leg_l.rotation.x, 0.58, minf(1.0, delta * 16.0))
+		if leg_r != null: leg_r.rotation.x = lerpf(leg_r.rotation.x, -0.45, minf(1.0, delta * 16.0))
+	elif moving:
+		var stride_amp: float = 0.72 if is_sprinting else (0.48 if is_crouch else 0.58)
+		if leg_l != null: leg_l.rotation.x = sin(_anim_t) * stride_amp + _crouch_blend * 0.22
+		if leg_r != null: leg_r.rotation.x = -sin(_anim_t) * stride_amp - _crouch_blend * 0.22
+	else:
+		if leg_l != null: leg_l.rotation.x = lerpf(leg_l.rotation.x, _crouch_blend * 0.34, minf(1.0, delta * 10.0))
+		if leg_r != null: leg_r.rotation.x = lerpf(leg_r.rotation.x, -_crouch_blend * 0.26, minf(1.0, delta * 10.0))
+
+	# Upper body crouch dip + breathing bob + sprint/dash lean + strafe aim twist
+	if torso != null:
+		torso.position.y = _torso_base_y + bounce_y + crouch_drop + dash_dip
+		torso.rotation.x = lerpf(torso.rotation.x, -0.16 * _sprint_blend - 0.22 * _crouch_blend - (0.18 if is_dashing else 0.0), minf(1.0, delta * 12.0))
+		torso.rotation.y = lerpf(torso.rotation.y, -clampf(move_input.x, -1.0, 1.0) * 0.14, minf(1.0, delta * 10.0))
+	if head != null:
+		if _head_direct_child:
+			head.position.y = _head_base_y + bounce_y * 0.9 + crouch_drop + dash_dip
+		head.rotation.x = lerpf(head.rotation.x, clampf(_pitch * 0.45, -0.3, 0.3) + 0.06 * _sprint_blend, minf(1.0, delta * 10.0))
+	if backpack != null:
+		if _backpack_direct_child:
+			backpack.position.y = _backpack_base_y + bounce_y + crouch_drop + dash_dip
+		backpack.rotation.x = lerpf(backpack.rotation.x, -0.12 * _sprint_blend - 0.16 * _crouch_blend, minf(1.0, delta * 12.0))
+
+	# Left arm counter-swing during sprint/run
+	if arm_l != null:
+		var arm_swing: float = -sin(_anim_t) * (0.34 if is_sprinting else 0.16) if moving else sin(_anim_t) * 0.04
+		arm_l.rotation.x = lerpf(arm_l.rotation.x, 0.65 + arm_swing, minf(1.0, delta * 12.0))
+
+	# Hero root: clean forward athletic lean + subtle elastic pop on dash/impact (NO flat crouch squash!)
+	var target_lean: float = -0.18 * _sprint_blend - (0.20 if is_dashing else 0.0)
+	vis.rotation.x = lerpf(vis.rotation.x, target_lean, minf(1.0, delta * 12.0))
+	vis.position.y = lerpf(vis.position.y, -0.06 * _crouch_blend, minf(1.0, delta * 12.0))
+	var pop_xz: float = 1.0 + _impact_pop * 0.35
+	var pop_y: float = 1.0 - _impact_pop * 0.25
+	vis.scale = _vis_base_scale * Vector3(pop_xz, pop_y, pop_xz)
+
+	# Multi-segment flowing crimson scarf spring-wave physics
+	_update_scarf_wave(delta, speed)
+
+
+func _update_scarf_wave(delta: float, speed: float) -> void:
+	if not _rig.has("scarf_segments") or not (_rig["scarf_segments"] is Array):
+		return
+	var segs: Array = _rig["scarf_segments"] as Array
+	if segs.is_empty():
+		return
+	var wind_speed: float = 4.2 + clampf(speed, 0.0, 18.0) * 0.58 + (5.2 if is_dashing else 0.0)
+	_scarf_t += delta * wind_speed
+	var speed_lift: float = clampf(speed / 9.5, 0.0, 1.2) + (0.45 if is_dashing else 0.0)
+	var side_whip: float = -clampf(move_input.x, -1.0, 1.0) * 0.14
+	for i in range(segs.size()):
+		if not (segs[i] is Node3D):
+			continue
+		var seg := segs[i] as Node3D
+		var base_r: Vector3 = _scarf_base_rots[i] if i < _scarf_base_rots.size() else Vector3.ZERO
+		var phase: float = _scarf_t - float(i) * 0.85
+		# Nested chain pivots accumulate rotation across links — keep per-link deltas sleek!
+		var amp: float = 0.055 + float(i) * 0.022 + speed_lift * 0.035
+		var lift_x: float = (speed_lift * 0.14) if i == 0 else (speed_lift * 0.035)
+		var wave_x: float = sin(phase) * amp + lift_x
+		var wave_y: float = cos(phase * 0.72) * (amp * 0.9) + side_whip * (0.42 if i == 0 else 0.18)
+		var wave_z: float = sin(phase * 0.55) * (amp * 0.35)
+		seg.rotation = seg.rotation.lerp(base_r + Vector3(wave_x, wave_y, wave_z), minf(1.0, delta * 14.0))
 
 
 func _animate_weapons(delta: float, speed: float) -> void:
@@ -678,10 +914,10 @@ func _animate_weapons(delta: float, speed: float) -> void:
 	var bob_x: float = cos(_bob_t * 0.5) * bob_amp
 	var bob_y: float = absf(sin(_bob_t)) * bob_amp
 
-	# Third-person pivot kick/sway
+	# Third-person pivot kick/sway + crouch drop
 	var tp_pivot: Node3D = _rig.get("weapon_pivot") as Node3D
 	if tp_pivot != null and _melee_timer <= 0.12:
-		tp_pivot.position = Vector3(0.26, 1.15 + bob_y * 0.7, -0.45 + _gun_kick_z)
+		tp_pivot.position = Vector3(0.26, 1.15 + bob_y * 0.7 - 0.22 * _crouch_blend, -0.45 + _gun_kick_z)
 		tp_pivot.rotation.x = _gun_kick_pitch
 
 	# First-person viewmodel positioning (per-weapon clean sightline + sprint-to-fire drop)
@@ -758,13 +994,14 @@ func _update_camera(delta: float) -> void:
 
 	match camera_mode:
 		CameraMode.THIRD_PERSON:
-			var target_y: float = 1.25 if GameState.is_crouching else 1.62
+			var target_y: float = 1.24 if GameState.is_crouching else 1.56
 			_cam_pivot.position = Vector3(0, target_y, 0)
 			_cam_pivot.rotation = Vector3(clampf(_pitch + _recoil_pitch_kick, -0.82, 0.72), 0.0, 0.0)
-			var dest: Vector3 = Vector3(0.78, 0.42, 3.05) if is_ads else Vector3(0.95, 0.72, 4.6)
+			# Rule-of-thirds heroic shoulder offset: hero + red scarf on left-center, clean Tokyo avenue sightline
+			var dest: Vector3 = Vector3(0.72, 0.36, 2.8) if is_ads else Vector3(0.86, 0.56, 4.15)
 			camera.position = camera.position.lerp(dest, minf(1.0, delta * 10.5)) + shake_off
-			camera.rotation = Vector3.ZERO
-			camera.fov = lerpf(camera.fov, ads_fov if is_ads else 68.0, minf(1.0, delta * 11.0))
+			camera.rotation = Vector3(0.0, 0.0, _dash_roll)
+			camera.fov = lerpf(camera.fov, (ads_fov if is_ads else 68.0) + _dash_fov_boost, minf(1.0, delta * 11.0))
 			_flashlight.position = Vector3(0.26, 0.0, -0.35)
 			_flashlight.rotation = Vector3.ZERO
 		CameraMode.FIRST_PERSON:
@@ -772,8 +1009,8 @@ func _update_camera(delta: float) -> void:
 			_cam_pivot.position = Vector3(0, target_y, 0)
 			_cam_pivot.rotation = Vector3(clampf(_pitch + _recoil_pitch_kick, -0.82, 0.72), 0.0, 0.0)
 			camera.position = Vector3(0, 0, -0.08) + shake_off
-			camera.rotation = Vector3.ZERO
-			camera.fov = lerpf(camera.fov, ads_fov if is_ads else 74.0, minf(1.0, delta * 11.5))
+			camera.rotation = Vector3(0.0, 0.0, _dash_roll * 0.75)
+			camera.fov = lerpf(camera.fov, (ads_fov if is_ads else 74.0) + _dash_fov_boost, minf(1.0, delta * 11.5))
 			_flashlight.position = Vector3(0.2, -0.1, -0.25)
 			_flashlight.rotation = Vector3.ZERO
 		CameraMode.ISOMETRIC:
@@ -781,7 +1018,7 @@ func _update_camera(delta: float) -> void:
 			_cam_pivot.rotation = Vector3(-0.78, _iso_yaw - rotation.y, 0.0)
 			camera.position = camera.position.lerp(Vector3(0, 0.0, 18.0), minf(1.0, delta * 8.0)) + shake_off
 			camera.rotation = Vector3.ZERO
-			camera.fov = lerpf(camera.fov, 54.0, minf(1.0, delta * 8.0))
+			camera.fov = lerpf(camera.fov, 54.0 + _dash_fov_boost * 0.4, minf(1.0, delta * 8.0))
 
 
 func toggle_flashlight() -> void:
@@ -893,12 +1130,16 @@ func _fire_weapon() -> void:
 							# Allow high-pierce weapons (sniper/revolver/heavy_barrel) to punch through Riot shield better
 							dmg *= lerpf(1.0, 1.0 / 0.45, armor_pierce) * 0.85
 
+					var pre_hp: float = float(z_node.get("hp"))
 					z_node.call("take_damage", dmg, is_head, global_position)
+					var post_hp: float = float(z_node.get("hp"))
+					var actual_dmg: float = maxf(1.0, pre_hp - post_hp) if pre_hp > 0.0 else dmg
 					_spawn_impact(hit_end, hit_normal, "metal" if hit_metal else "flesh")
 					any_hit = true
 					if is_head:
 						any_head = true
 					var now_dead: bool = bool(z_node.get("is_dead"))
+					GameState.emit_damage_popup(hit_end + Vector3(0.0, 0.25, 0.0), actual_dmg, is_head, now_dead)
 					if now_dead:
 						any_kill = true
 						var k_label: String = "%s HS" % arch.to_upper() if is_head else "%s DOWN" % arch.to_upper()
@@ -912,7 +1153,8 @@ func _fire_weapon() -> void:
 	# Layered audio & hitmarker feedback
 	if any_hit:
 		if any_head:
-			AudioSynth.play("headshot_dink", -2.5, 0.06)
+			_play_sfx_with_fallback("crit_burst", "headshot_dink", -2.2, 0.05)
+			_impact_pop = maxf(_impact_pop, 0.06)
 		elif any_ricochet:
 			AudioSynth.play("armor_ricochet", -4.0, 0.09)
 		else:
@@ -921,6 +1163,7 @@ func _fire_weapon() -> void:
 			AudioSynth.play("kill_chime", -5.0, 0.05)
 			if wid in ["revolver", "sniper"] and any_head:
 				_hitstop_timer = 0.032
+				_impact_pop = maxf(_impact_pop, 0.10)
 		else:
 			GameState.emit_hit_confirmed(any_head, false)
 	elif any_barrel:
@@ -984,20 +1227,28 @@ func _finish_reload() -> void:
 func perform_melee() -> void:
 	if _melee_timer > 0.0 or active_vehicle != null or _is_in_title_screen():
 		return
-	_melee_timer = 0.40
+	_melee_timer = 0.38
 	var combo_sign: float = float(_melee_combo_dir)
 	_melee_combo_dir = -_melee_combo_dir
 	var has_stam: bool = GameState.stamina >= 10.0
 	if has_stam:
 		GameState.stamina = maxf(0.0, GameState.stamina - 10.0)
-	AudioSynth.play("melee", -3.0, 0.14)
+	_play_sfx_with_fallback("slash_arc", "melee", -2.5, 0.12)
 
-	# Crisp forward step lunge on swing
+	# Glowing anime crescent slash ribbon sweep
+	if _slash_arc_mesh != null and _slash_arc_mat != null:
+		_slash_arc_timer = _slash_arc_dur
+		_slash_arc_mat.set_shader_parameter("progress", 0.0)
+		_slash_arc_mat.set_shader_parameter("flip_uv", combo_sign < 0.0)
+		_slash_arc_mesh.rotation = Vector3(-PI * 0.5 + 0.16, 0.0, 0.24 * combo_sign)
+		_slash_arc_mesh.visible = true
+
+	# Crisp forward step lunge on swing (extra punch during dash-cleave!)
 	var fwd: Vector3 = -global_transform.basis.z
 	fwd.y = 0.0
 	if fwd.length() > 0.01:
 		fwd = fwd.normalized()
-	_melee_lunge = fwd * (4.6 if has_stam else 1.8)
+	_melee_lunge = fwd * (6.2 if is_dashing else (4.6 if has_stam else 1.8))
 
 	var pivot: Node3D = _rig.get("weapon_pivot") as Node3D
 	if _bat_node != null and pivot != null:
@@ -1011,7 +1262,7 @@ func perform_melee() -> void:
 		)
 
 	# L4D2-style ~110° forward cleave hitting up to 3 zombies + shove knockback
-	var dmg: float = 58.0 if has_stam else 38.0
+	var dmg: float = (74.0 if is_dashing else 58.0) if has_stam else 38.0
 	var hits: int = 0
 	var any_kill: bool = false
 	for z in get_tree().get_nodes_in_group("zombies"):
@@ -1024,15 +1275,20 @@ func perform_melee() -> void:
 			var diff: Vector3 = zn.global_position - global_position
 			diff.y = 0.0
 			var d: float = diff.length()
-			if d < 3.35 and (d < 0.55 or fwd.dot(diff.normalized()) > 0.08):
+			if d < 3.45 and (d < 0.55 or fwd.dot(diff.normalized()) > 0.06):
 				hits += 1
 				var arch: String = str(zn.get("archetype"))
+				var pre_hp: float = float(zn.get("hp"))
 				zn.call("take_damage", dmg, false, global_position)
-				_spawn_impact(zn.global_position + Vector3(0, 1.15, 0), -fwd, "flesh")
+				var post_hp: float = float(zn.get("hp"))
+				var actual_dmg: float = maxf(1.0, pre_hp - post_hp) if pre_hp > 0.0 else dmg
+				var hit_pt: Vector3 = zn.global_position + Vector3(0, 1.25, 0)
+				_spawn_impact(hit_pt, -fwd, "flesh")
 				var now_dead: bool = bool(zn.get("is_dead"))
+				GameState.emit_damage_popup(hit_pt + Vector3(0.0, 0.25, 0.0), actual_dmg, is_dashing, now_dead)
 				if now_dead:
 					any_kill = true
-					GameState.emit_hit_confirmed(false, true, "%s BAT" % arch.to_upper(), arch in ["brute", "riot"])
+					GameState.emit_hit_confirmed(false, true, "%s SLASH" % arch.to_upper(), arch in ["brute", "riot"])
 	for b in get_tree().get_nodes_in_group("explosive_barrels"):
 		if b is Node3D and is_instance_valid(b) and b.has_method("take_damage"):
 			var bd := b as Node3D
@@ -1049,6 +1305,7 @@ func perform_melee() -> void:
 			GameState.emit_hit_confirmed(false, false)
 		_shake = minf(0.42, _shake + 0.2)
 		_hitstop_timer = 0.032
+		_impact_pop = maxf(_impact_pop, 0.11)
 	GameState.noise_level = maxf(GameState.noise_level, 8.5)
 
 
@@ -1131,7 +1388,7 @@ func add_camera_shake(amount: float) -> void:
 
 
 func receive_zombie_hit(dmg: float, source_pos: Vector3 = Vector3.ZERO) -> void:
-	if active_vehicle != null or _is_in_title_screen():
+	if active_vehicle != null or _is_in_title_screen() or _invuln_timer > 0.0:
 		return
 	_hurt_flash = 0.45
 	_shake = minf(0.7, _shake + 0.35)

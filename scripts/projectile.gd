@@ -230,9 +230,15 @@ func _apply_aoe_damage(radius: float, dmg: float, emit_feedback: bool) -> void:
 				if was_dead:
 					continue
 				var falloff: float = 1.0 - (dist / (radius * 1.35))
-				z.call("take_damage", dmg * maxf(0.32, falloff), false, global_position)
+				var raw_dmg: float = dmg * maxf(0.32, falloff)
+				var pre_hp: float = float(z.get("hp"))
+				z.call("take_damage", raw_dmg, false, global_position)
+				var post_hp: float = float(z.get("hp"))
+				var actual_dmg: float = maxf(1.0, pre_hp - post_hp) if pre_hp > 0.0 else raw_dmg
 				any_hit = true
 				var now_dead: bool = bool(z.get("is_dead"))
+				if GameState.has_method("emit_damage_popup"):
+					GameState.emit_damage_popup(zd.global_position + Vector3(0.0, 1.55, 0.0), actual_dmg, false, now_dead)
 				if now_dead:
 					any_kill = true
 					var arch: String = str(z.get("archetype"))

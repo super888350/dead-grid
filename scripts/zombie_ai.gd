@@ -397,15 +397,22 @@ func _process_brute_slam(delta: float, player: Node3D, dist_to_player: float) ->
 			velocity.y -= 18.0 * delta
 		move_and_slide()
 
-		# Telegraph pose: lean back & raise massive arms overhead + glowing veins pulse
+		# Exaggerated anime anticipation crouch -> coil upward before slam!
+		var root_vis: Node3D = _rig["root"] as Node3D
+		if t < 0.45:
+			var c: float = t / 0.45
+			root_vis.scale = _base_scale * Vector3(1.0 + c * 0.14, 1.0 - c * 0.16, 1.0 + c * 0.14)
+		else:
+			var u: float = (t - 0.45) / 0.55
+			root_vis.scale = _base_scale * Vector3(1.14 - u * 0.22, 0.84 + u * 0.28, 1.14 - u * 0.22)
 		if torso != null:
-			torso.rotation.x = lerpf(0.16, -0.34, t)
+			torso.rotation.x = lerpf(0.18, -0.38, t)
 		if arm_l != null:
-			arm_l.rotation.x = lerpf(0.18, -1.45, t)
+			arm_l.rotation.x = lerpf(0.18, -1.55, t)
 		if arm_r != null:
-			arm_r.rotation.x = lerpf(0.2, -1.45, t)
+			arm_r.rotation.x = lerpf(0.2, -1.55, t)
 		if _jaw_node != null:
-			_jaw_node.rotation.x = lerpf(0.15, 0.55, t)
+			_jaw_node.rotation.x = lerpf(0.15, 0.62, t)
 		_update_vein_energy(1.0 + t * 1.15 + sin(t * 26.0) * 0.28)
 
 		if _slam_ring != null:
@@ -424,7 +431,7 @@ func _process_brute_slam(delta: float, player: Node3D, dist_to_player: float) ->
 			velocity.y -= 18.0 * delta
 		move_and_slide()
 		if torso != null:
-			torso.rotation.x = lerpf(0.48, 0.16, t)
+			torso.rotation.x = lerpf(0.48, 0.18, t)
 		if arm_l != null:
 			arm_l.rotation.x = lerpf(0.65, 0.18, t)
 		if arm_r != null:
@@ -443,12 +450,12 @@ func _execute_brute_slam(player: Node3D, dist_to_player: float) -> void:
 	if _slam_ring != null:
 		_slam_ring.visible = false
 
-	# Expanding shockwave ring burst + rock/dust debris
+	# Expanding shockwave ring burst + rock/dust debris + dark-violet energy sparks
 	var parent_node: Node = get_parent()
 	if parent_node != null:
 		var ring_mat := StandardMaterial3D.new()
 		ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		ring_mat.albedo_color = Color(1.0, 0.46, 0.16, 0.9)
+		ring_mat.albedo_color = Color(1.0, 0.24, 0.48, 0.88)
 		ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 		var wave := MeshInstance3D.new()
 		var cyl := CylinderMesh.new()
@@ -466,7 +473,8 @@ func _execute_brute_slam(player: Node3D, dist_to_player: float) -> void:
 		tw.tween_property(ring_mat, "albedo_color:a", 0.0, 0.36)
 		tw.chain().tween_callback(wave.queue_free)
 
-		_spawn_burst(global_position + Vector3(0.0, 0.35, 0.0), Color(0.58, 0.48, 0.36), 14, 7.5, true, 0.75)
+		_spawn_burst(global_position + Vector3(0.0, 0.35, 0.0), Color(0.58, 0.48, 0.52), 14, 7.5, true, 0.75)
+		_spawn_burst(global_position + Vector3(0.0, 0.5, 0.0), Color(0.76, 0.22, 0.92), 10, 8.2, false, 0.9)
 
 	AudioSynth.play("brute_slam", -1.0, 0.08)
 	AudioSynth.play("brute_roar", -4.5, 0.1)
@@ -513,7 +521,8 @@ func _update_hp_bar(dist_to_player: float) -> void:
 
 
 func _animate(delta: float, speed: float) -> void:
-	_anim_t += delta * (1.8 + speed * (1.95 if archetype == "runner" else 1.45))
+	_anim_t += delta * (1.8 + speed * (2.15 if archetype == "runner" else 1.45))
+	var root_vis: Node3D = _rig["root"] as Node3D
 	var leg_l: Node3D = _rig.get("leg_l") as Node3D
 	var leg_r: Node3D = _rig.get("leg_r") as Node3D
 	var arm_l: Node3D = _rig.get("arm_l") as Node3D
@@ -523,29 +532,49 @@ func _animate(delta: float, speed: float) -> void:
 
 	if speed > 0.2:
 		if archetype == "crawler":
-			if arm_l != null: arm_l.rotation.y = sin(_anim_t * 1.45) * 0.28
-			if arm_r != null: arm_r.rotation.y = sin(_anim_t * 1.45) * 0.28
-			if torso != null: torso.rotation.z = sin(_anim_t * 1.2) * 0.12
+			if arm_l != null: arm_l.rotation.y = sin(_anim_t * 1.45) * 0.34
+			if arm_r != null: arm_r.rotation.y = sin(_anim_t * 1.45) * 0.34
+			if torso != null: torso.rotation.z = sin(_anim_t * 1.2) * 0.14
+			root_vis.position.y = absf(sin(_anim_t * 1.45)) * 0.04
+		elif archetype == "shambler":
+			# Asymmetric shambler limp/drag + shoulder roll + slight stomp bob
+			if leg_l != null: leg_l.rotation.x = sin(_anim_t) * 0.6
+			if leg_r != null: leg_r.rotation.x = -sin(_anim_t) * 0.34 + 0.12
+			if arm_l != null: arm_l.rotation.x = sin(_anim_t) * 0.24
+			if arm_r != null: arm_r.rotation.x = -sin(_anim_t) * 0.14 + 0.12
+			if torso != null:
+				torso.rotation.z = sin(_anim_t) * 0.095 + 0.06
+			root_vis.position.y = absf(sin(_anim_t)) * 0.065
+		elif archetype == "runner":
+			# Explosive forward-pitched anime sprint + hop bob
+			if leg_l != null: leg_l.rotation.x = sin(_anim_t) * 0.78
+			if leg_r != null: leg_r.rotation.x = -sin(_anim_t) * 0.78
+			if arm_l != null: arm_l.rotation.x = sin(_anim_t) * 0.44
+			if arm_r != null: arm_r.rotation.x = -sin(_anim_t) * 0.44
+			if torso != null:
+				torso.rotation.z = sin(_anim_t) * 0.08
+				torso.rotation.x = 0.46 + sin(_anim_t * 2.0) * 0.07
+			root_vis.position.y = absf(sin(_anim_t)) * 0.13
 		else:
-			var stride: float = 0.68 if archetype == "runner" else (0.42 if archetype == "brute" else 0.52)
+			var stride: float = 0.44 if archetype == "brute" else 0.52
 			if leg_l != null: leg_l.rotation.x = sin(_anim_t) * stride
 			if leg_r != null: leg_r.rotation.x = -sin(_anim_t) * stride
-			var arm_amp: float = 0.36 if archetype == "runner" else (0.24 if archetype == "brute" else 0.18)
+			var arm_amp: float = 0.26 if archetype == "brute" else 0.18
 			if arm_l != null: arm_l.rotation.x = sin(_anim_t) * arm_amp
 			if arm_r != null: arm_r.rotation.x = -sin(_anim_t) * arm_amp
 			if torso != null:
-				torso.rotation.z = sin(_anim_t) * (0.08 if archetype == "brute" else 0.05)
-				if archetype == "runner":
-					torso.rotation.x = 0.42 + sin(_anim_t * 2.0) * 0.05
+				torso.rotation.z = sin(_anim_t) * (0.09 if archetype == "brute" else 0.05)
+			root_vis.position.y = absf(sin(_anim_t)) * (0.1 if archetype == "brute" else 0.05)
 	else:
-		# Subtle idle breathing/sway so live world & title screen feel alive
+		# Expressive idle hunched breathing/sway so live world & title screen breathe
 		if leg_l != null: leg_l.rotation.x = lerpf(leg_l.rotation.x, 0.0, delta * 6.0)
 		if leg_r != null: leg_r.rotation.x = lerpf(leg_r.rotation.x, 0.0, delta * 6.0)
 		if torso != null and archetype != "runner" and archetype != "crawler":
-			torso.rotation.z = sin(_anim_t * 0.55) * 0.035
+			torso.rotation.z = sin(_anim_t * 0.58) * 0.045
+		root_vis.position.y = sin(_anim_t * 0.85) * 0.02
 
 	if head != null and archetype != "crawler":
-		head.rotation.y = sin(_anim_t * 0.35) * 0.09
+		head.rotation.y = sin(_anim_t * 0.35) * 0.11
 
 	if _shield_node != null:
 		if _shield_kick > 0.0:
@@ -560,16 +589,18 @@ func _update_hit_juice(delta: float) -> void:
 
 	if _hit_flash > 0.0:
 		_hit_flash = maxf(0.0, _hit_flash - delta * 8.0)
-		root.rotation.x = sin(_hit_flash * PI) * 0.2
+		root.rotation.x = sin(_hit_flash * PI) * 0.24
+		root.rotation.z = sin(_hit_flash * PI * 2.0) * 0.09
 		if _hit_flash <= 0.0 and _flash_active:
 			_set_flash_overlay(null)
 	else:
 		root.rotation.x = lerpf(root.rotation.x, 0.0, delta * 12.0)
+		root.rotation.z = lerpf(root.rotation.z, 0.0, delta * 12.0)
 
 	if _squash > 0.0:
 		_squash = maxf(0.0, _squash - delta * 6.5)
-		root.scale = _base_scale * Vector3(1.0 + _squash * 0.16, 1.0 - _squash * 0.14, 1.0 + _squash * 0.16)
-	else:
+		root.scale = _base_scale * Vector3(1.0 + _squash * 0.18, 1.0 - _squash * 0.16, 1.0 + _squash * 0.18)
+	elif _slam_state != "windup":
 		root.scale = Vector3.ONE * _base_scale
 
 
@@ -643,10 +674,10 @@ func take_damage(amount: float, is_headshot: bool = false, source_pos: Vector3 =
 			AudioSynth.play("armor_ricochet", -4.0, 0.14)
 
 	hp -= dmg
-	_hit_flash = 0.75
-	_squash = 0.85 if is_headshot else 0.55
+	_hit_flash = 0.78
+	_squash = 0.9 if is_headshot else 0.58
 
-	var flash_col: Color = Color(0.68, 0.88, 1.0, 0.85) if blocked_by_riot else (Color(1.0, 0.82, 0.28, 0.9) if is_headshot else Color(1.0, 0.94, 0.86, 0.82))
+	var flash_col: Color = Color(0.68, 0.88, 1.0, 0.85) if blocked_by_riot else (Color(1.0, 0.84, 0.32, 0.9) if is_headshot else Color(1.0, 0.94, 0.9, 0.82))
 	_set_flash_overlay(MeshFactory.get_hit_flash_material(flash_col))
 
 	var hit_height: float = 0.32 if archetype == "crawler" else (2.1 if archetype == "brute" else 1.25)
@@ -655,7 +686,9 @@ func take_damage(amount: float, is_headshot: bool = false, source_pos: Vector3 =
 	if blocked_by_riot:
 		_spawn_burst(global_position + Vector3(0.0, 1.0, 0.0) - global_transform.basis.z * 0.48, Color(0.95, 0.86, 0.45), 6, 5.2, false, 0.35)
 	else:
-		_spawn_burst(global_position + Vector3(0.0, hit_height, 0.0), Color(0.76, 0.12, 0.1) if is_headshot else Color(0.56, 0.09, 0.08), 8 if is_headshot else 5, 5.4 if is_headshot else 4.0, false, 0.42)
+		# Crisp anime dark-violet + crimson spark bursts on flesh hits!
+		_spawn_burst(global_position + Vector3(0.0, hit_height, 0.0), Color(0.92, 0.18, 0.34) if is_headshot else Color(0.68, 0.12, 0.24), 8 if is_headshot else 5, 5.6 if is_headshot else 4.2, false, 0.44)
+		_spawn_burst(global_position + Vector3(0.0, hit_height, 0.0), Color(0.72, 0.28, 0.96), 4 if is_headshot else 2, 6.2, false, 0.6)
 
 	if source_pos != Vector3.ZERO:
 		var push: Vector3 = global_position - source_pos
@@ -683,10 +716,11 @@ func _die(is_headshot: bool) -> void:
 		_slam_ring.visible = false
 	_set_flash_overlay(null)
 
-	# Low-poly death burst (blood + dust puff)
+	# Stylized anime death burst (crimson + dark-violet aura dissipate + dust)
 	var burst_y: float = 0.35 if archetype == "crawler" else (1.7 if archetype == "brute" else 1.15)
-	_spawn_burst(global_position + Vector3(0.0, burst_y, 0.0), Color(0.68, 0.1, 0.09), 18 if (is_headshot or archetype == "brute") else 11, 7.2 if archetype == "brute" else 5.8, archetype == "brute" or is_headshot, 0.55)
-	_spawn_burst(global_position + Vector3(0.0, 0.25, 0.0), Color(0.45, 0.42, 0.38), 6, 3.2, false, 0.3)
+	_spawn_burst(global_position + Vector3(0.0, burst_y, 0.0), Color(0.84, 0.14, 0.28), 16 if (is_headshot or archetype == "brute") else 10, 7.2 if archetype == "brute" else 5.8, archetype == "brute" or is_headshot, 0.55)
+	_spawn_burst(global_position + Vector3(0.0, burst_y, 0.0), Color(0.68, 0.24, 0.95), 8 if archetype in ["brute", "runner", "riot"] else 4, 6.0, false, 0.7)
+	_spawn_burst(global_position + Vector3(0.0, 0.25, 0.0), Color(0.55, 0.48, 0.54), 6, 3.2, false, 0.3)
 
 	# Drop loot occasionally (Brutes & Riot always drop goodies!)
 	var drop_chance: float = 1.0 if archetype in ["brute", "riot"] else 0.32

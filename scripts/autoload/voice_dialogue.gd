@@ -14,7 +14,7 @@ const SPEAKERS := {
 		"name": "SURVIVOR",
 		"tag": "LIVE",
 		"mono": "SV",
-		"color": Color(0.95, 0.66, 0.23),
+		"color": Color(1.0, 0.36, 0.42),
 		"radio": false,
 		"tts_pitch": 0.95,
 		"tts_rate": 1.04,
@@ -24,7 +24,7 @@ const SPEAKERS := {
 		"name": "WATCHTOWER",
 		"tag": "CH-04",
 		"mono": "WT",
-		"color": Color(0.22, 0.89, 1.0),
+		"color": Color(0.32, 0.90, 1.0),
 		"radio": true,
 		"tts_pitch": 0.92,
 		"tts_rate": 1.00,
@@ -34,7 +34,7 @@ const SPEAKERS := {
 		"name": "DR. ELENA",
 		"tag": "MED-1",
 		"mono": "DE",
-		"color": Color(1.0, 0.35, 0.39),
+		"color": Color(1.0, 0.46, 0.68),
 		"radio": true,
 		"tts_pitch": 1.18,
 		"tts_rate": 1.02,
@@ -44,7 +44,7 @@ const SPEAKERS := {
 		"name": "SGT. VANCE",
 		"tag": "TAC-9",
 		"mono": "VC",
-		"color": Color(0.40, 0.64, 1.0),
+		"color": Color(0.46, 0.68, 1.0),
 		"radio": true,
 		"tts_pitch": 0.78,
 		"tts_rate": 0.94,
@@ -54,7 +54,7 @@ const SPEAKERS := {
 		"name": "EVAC PILOT",
 		"tag": "AIR-7",
 		"mono": "EV",
-		"color": Color(0.36, 1.0, 0.55),
+		"color": Color(0.40, 0.98, 0.66),
 		"radio": true,
 		"tts_pitch": 1.05,
 		"tts_rate": 1.08,
@@ -886,16 +886,16 @@ func _build_ui() -> void:
 	_card.visible = false
 
 	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(0.03, 0.06, 0.11, 0.88)
-	sb.border_color = Color(0.22, 0.89, 1.0, 0.55)
-	sb.border_width_left = 1
+	sb.bg_color = Color(0.08, 0.05, 0.13, 0.86)
+	sb.border_color = Color(0.32, 0.90, 1.0, 0.72)
+	sb.border_width_left = 3
 	sb.border_width_right = 1
 	sb.border_width_top = 1
-	sb.border_width_bottom = 1
-	sb.corner_radius_top_left = 8
-	sb.corner_radius_top_right = 8
-	sb.corner_radius_bottom_left = 8
-	sb.corner_radius_bottom_right = 8
+	sb.border_width_bottom = 2
+	sb.corner_radius_top_left = 10
+	sb.corner_radius_top_right = 2
+	sb.corner_radius_bottom_left = 2
+	sb.corner_radius_bottom_right = 10
 	sb.content_margin_left = 9
 	sb.content_margin_right = 9
 	sb.content_margin_top = 3
@@ -908,29 +908,29 @@ func _build_ui() -> void:
 	hbox.add_theme_constant_override("separation", 8)
 	_card.add_child(hbox)
 
-	# Left accent strip
+	# Left anime slash accent strip
 	_accent_bar = ColorRect.new()
 	_accent_bar.custom_minimum_size = Vector2(3.0, 0.0)
-	_accent_bar.color = Color(0.22, 0.89, 1.0)
+	_accent_bar.color = Color(1.0, 0.46, 0.68)
 	_accent_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hbox.add_child(_accent_bar)
 
-	# Speaker monogram badge (34x34 keeps card strictly <= 52px tall)
+	# Speaker monogram badge (34x34 chamfered anime emblem keeps card strictly <= 52px tall)
 	_badge_panel = PanelContainer.new()
 	_badge_panel.custom_minimum_size = Vector2(34.0, 34.0)
 	_badge_panel.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_badge_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var bsb := StyleBoxFlat.new()
-	bsb.bg_color = Color(0.08, 0.14, 0.22, 0.96)
-	bsb.border_color = Color(0.22, 0.89, 1.0)
+	bsb.bg_color = Color(0.14, 0.08, 0.22, 0.96)
+	bsb.border_color = Color(0.32, 0.90, 1.0)
 	bsb.border_width_left = 2
 	bsb.border_width_right = 2
 	bsb.border_width_top = 2
 	bsb.border_width_bottom = 2
-	bsb.corner_radius_top_left = 17
-	bsb.corner_radius_top_right = 17
-	bsb.corner_radius_bottom_left = 17
-	bsb.corner_radius_bottom_right = 17
+	bsb.corner_radius_top_left = 10
+	bsb.corner_radius_top_right = 3
+	bsb.corner_radius_bottom_left = 3
+	bsb.corner_radius_bottom_right = 10
 	_badge_panel.add_theme_stylebox_override("panel", bsb)
 	hbox.add_child(_badge_panel)
 
@@ -939,7 +939,7 @@ func _build_ui() -> void:
 	_badge_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_badge_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_badge_lbl.add_theme_font_size_override("font_size", 11)
-	_badge_lbl.add_theme_color_override("font_color", Color(0.22, 0.89, 1.0))
+	_badge_lbl.add_theme_color_override("font_color", Color(0.99, 0.95, 0.94))
 	_badge_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_badge_panel.add_child(_badge_lbl)
 
@@ -971,7 +971,10 @@ func _build_ui() -> void:
 	_speaker_lbl.text = "WATCHTOWER"
 	_speaker_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_speaker_lbl.add_theme_font_size_override("font_size", 11)
-	_speaker_lbl.add_theme_color_override("font_color", Color(0.22, 0.89, 1.0))
+	_speaker_lbl.add_theme_color_override("font_color", Color(0.32, 0.90, 1.0))
+	_speaker_lbl.add_theme_color_override("font_shadow_color", Color(0.08, 0.04, 0.14, 0.9))
+	_speaker_lbl.add_theme_constant_override("shadow_offset_x", 1)
+	_speaker_lbl.add_theme_constant_override("shadow_offset_y", 1)
 	_speaker_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	header.add_child(_speaker_lbl)
 
@@ -979,7 +982,7 @@ func _build_ui() -> void:
 	_tag_lbl.text = "[CH-04]"
 	_tag_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_tag_lbl.add_theme_font_size_override("font_size", 9)
-	_tag_lbl.add_theme_color_override("font_color", Color(0.72, 0.84, 0.94, 0.82))
+	_tag_lbl.add_theme_color_override("font_color", Color(0.95, 0.86, 0.92, 0.82))
 	_tag_lbl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_tag_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	header.add_child(_tag_lbl)
@@ -997,18 +1000,23 @@ func _build_ui() -> void:
 
 	_skip_btn = Button.new()
 	_skip_btn.text = "SKIP"
-	_skip_btn.custom_minimum_size = Vector2(36.0, 14.0)
+	_skip_btn.custom_minimum_size = Vector2(38.0, 14.0)
 	_skip_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_skip_btn.focus_mode = Control.FOCUS_NONE
 	_skip_btn.mouse_filter = Control.MOUSE_FILTER_STOP
 	_skip_btn.add_theme_font_size_override("font_size", 8)
-	_skip_btn.add_theme_color_override("font_color", Color(0.82, 0.9, 0.98, 0.78))
+	_skip_btn.add_theme_color_override("font_color", Color(0.99, 0.93, 0.90, 0.90))
 	var ssb := StyleBoxFlat.new()
-	ssb.bg_color = Color(0.14, 0.2, 0.3, 0.55)
-	ssb.corner_radius_top_left = 3
-	ssb.corner_radius_top_right = 3
-	ssb.corner_radius_bottom_left = 3
-	ssb.corner_radius_bottom_right = 3
+	ssb.bg_color = Color(0.24, 0.12, 0.28, 0.72)
+	ssb.border_color = Color(1.0, 0.46, 0.62, 0.52)
+	ssb.border_width_left = 1
+	ssb.border_width_right = 1
+	ssb.border_width_top = 1
+	ssb.border_width_bottom = 1
+	ssb.corner_radius_top_left = 4
+	ssb.corner_radius_top_right = 1
+	ssb.corner_radius_bottom_left = 1
+	ssb.corner_radius_bottom_right = 4
 	ssb.content_margin_left = 5
 	ssb.content_margin_right = 5
 	ssb.content_margin_top = 0
@@ -1037,8 +1045,8 @@ func _build_ui() -> void:
 	_subtitle_lbl.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
 	_subtitle_lbl.add_theme_font_size_override("font_size", 11)
 	_subtitle_lbl.add_theme_constant_override("line_spacing", -3)
-	_subtitle_lbl.add_theme_color_override("font_color", Color(0.95, 0.97, 1.0))
-	_subtitle_lbl.add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.85))
+	_subtitle_lbl.add_theme_color_override("font_color", Color(0.99, 0.96, 0.94))
+	_subtitle_lbl.add_theme_color_override("font_shadow_color", Color(0.08, 0.04, 0.12, 0.92))
 	_subtitle_lbl.add_theme_constant_override("shadow_offset_x", 1)
 	_subtitle_lbl.add_theme_constant_override("shadow_offset_y", 1)
 	_subtitle_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -1061,7 +1069,7 @@ func _show_card(cfg: Dictionary, line: String) -> void:
 
 	var card_sb: StyleBoxFlat = _card.get_theme_stylebox("panel") as StyleBoxFlat
 	if card_sb != null:
-		card_sb.border_color = Color(col.r, col.g, col.b, 0.58)
+		card_sb.border_color = Color(col.r, col.g, col.b, 0.72)
 	var badge_sb: StyleBoxFlat = _badge_panel.get_theme_stylebox("panel") as StyleBoxFlat
 	if badge_sb != null:
 		badge_sb.border_color = col

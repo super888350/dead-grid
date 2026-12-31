@@ -1,11 +1,17 @@
 class_name WorldManager
 extends Node3D
-## Expanding procedural city & highway grid with 6 handcrafted landmark arenas, explosive hazard barrels, district variety, storytelling vignettes & smart horde spawning.
+## Overgrown Sunset Tokyo open-world grid (Style 4 Anime Cel-Shaded) with 6 handcrafted landmark arenas, explosive hazard barrels, konbini/sakura/bus/utility-pole storytelling & pacing-coupled horde spawning.
 
 const CHUNK_SIZE := 56.0
 const VIEW_RADIUS := 2 # 5x5 chunks streamed around player (~280m view)
 const ROAD_WIDTH := 14.0
 const MAX_ZOMBIES := 28
+
+const ASPHALT_TEX_PATH := "res://assets/textures/anime/asphalt_tokyo.png"
+const SIDEWALK_TEX_PATH := "res://assets/textures/anime/sidewalk_tokyo.png"
+const FACADE_A_TEX_PATH := "res://assets/textures/anime/facade_tokyo_a.png"
+const FACADE_B_TEX_PATH := "res://assets/textures/anime/facade_tokyo_b.png"
+const BILLBOARD_TEX_PATH := "res://assets/textures/anime/billboard_tokyo.png"
 
 const LANDMARKS := {
 	Vector2i(0, 0): "gas_station",
@@ -39,9 +45,9 @@ class ExplosiveBarrel extends StaticBody3D:
 		cs.position = Vector3(0.0, 0.59, 0.0)
 		add_child(cs)
 
-		var red_mat: ShaderMaterial = MeshFactory.make_cel_material(Color(0.84, 0.14, 0.12), 0.48, Color(0.55, 0.08, 0.06), 0.25, 0.013)
-		var band_mat: ShaderMaterial = MeshFactory.make_cel_material(Color(0.96, 0.78, 0.16), 0.42, Color(0.75, 0.55, 0.08), 0.35, 0.01)
-		var rim_mat: ShaderMaterial = MeshFactory.make_cel_material(Color(0.16, 0.17, 0.2), 0.52, Color.BLACK, 0.0, 0.012)
+		var red_mat: ShaderMaterial = MeshFactory.make_cel_material(Color(0.86, 0.16, 0.16), 0.46, Color(0.55, 0.08, 0.08), 0.22, 0.012)
+		var band_mat: ShaderMaterial = MeshFactory.make_cel_material(Color(0.98, 0.80, 0.20), 0.40, Color(0.75, 0.55, 0.10), 0.30, 0.01)
+		var rim_mat: ShaderMaterial = MeshFactory.make_cel_material(Color(0.18, 0.16, 0.22), 0.52, Color.BLACK, 0.0, 0.011)
 		_glow_mat = band_mat
 
 		MeshFactory.add_cyl(self, 0.36, 0.38, 1.12, Vector3(0.0, 0.56, 0.0), red_mat, 12)
@@ -62,17 +68,16 @@ class ExplosiveBarrel extends StaticBody3D:
 		_chain_fuse = maxf(0.04, delay)
 		_chain_source = source_pos
 		if _glow_mat:
-			_glow_mat.set_shader_parameter("emission_energy", 1.25)
+			_glow_mat.set_shader_parameter("emission_energy", 1.2)
 
 	func take_damage(amount: float, _is_headshot: bool = false, _source_pos: Vector3 = Vector3.ZERO) -> void:
 		if _exploded:
 			return
 		hp -= amount
 		if hp > 0.0:
-			# Hit telegraph: spark/smoke puff + warm band glow
 			if _glow_mat:
-				_glow_mat.set_shader_parameter("emission_energy", 1.15)
-			_spawn_burst(global_position + Vector3(0.0, 1.05, 0.0), Color(1.0, 0.68, 0.22), 8, 0.35, 5.5)
+				_glow_mat.set_shader_parameter("emission_energy", 1.1)
+			_spawn_burst(global_position + Vector3(0.0, 1.05, 0.0), Color(1.0, 0.72, 0.28), 8, 0.35, 5.5)
 			AudioSynth.play("armor_ricochet" if AudioSynth.has_method("play") else "hit", -6.0, 0.12)
 			return
 		_detonate()
@@ -88,14 +93,13 @@ class ExplosiveBarrel extends StaticBody3D:
 		AudioSynth.play("explosion", 0.0, 0.08)
 		GameState.noise_level = maxf(GameState.noise_level, 98.0)
 
-		# Visual explosion burst + shockwave ring + scorch mark + brief flash
-		_spawn_burst(origin + Vector3(0.0, 0.8, 0.0), Color(1.0, 0.48, 0.14), 22, 0.55, 13.0)
-		_spawn_burst(origin + Vector3(0.0, 1.1, 0.0), Color(0.22, 0.22, 0.24), 14, 0.9, 6.0)
+		_spawn_burst(origin + Vector3(0.0, 0.8, 0.0), Color(1.0, 0.52, 0.18), 22, 0.55, 13.0)
+		_spawn_burst(origin + Vector3(0.0, 1.1, 0.0), Color(0.28, 0.22, 0.32), 14, 0.9, 6.0)
 		if world_parent and world_parent is Node3D:
 			var ring_mat := StandardMaterial3D.new()
 			ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 			ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-			ring_mat.albedo_color = Color(1.0, 0.58, 0.18, 0.72)
+			ring_mat.albedo_color = Color(1.0, 0.58, 0.24, 0.72)
 			var ring := MeshInstance3D.new()
 			var rc := CylinderMesh.new()
 			rc.top_radius = 1.1
@@ -112,16 +116,15 @@ class ExplosiveBarrel extends StaticBody3D:
 			tw.tween_callback(ring.queue_free)
 
 			var flash := OmniLight3D.new()
-			flash.light_color = Color(1.0, 0.55, 0.2)
-			flash.light_energy = 7.5
-			flash.omni_range = 18.0
+			flash.light_color = Color(1.0, 0.58, 0.24)
+			flash.light_energy = 6.5
+			flash.omni_range = 17.0
 			world_parent.add_child(flash)
 			flash.global_position = origin + Vector3(0.0, 1.8, 0.0)
 			var ltw: Tween = flash.create_tween()
 			ltw.tween_property(flash, "light_energy", 0.0, 0.28)
 			ltw.tween_callback(flash.queue_free)
 
-		# AoE damage + knockback on zombies
 		for z in get_tree().get_nodes_in_group("zombies"):
 			if z is Node3D:
 				var d: float = z.global_position.distance_to(origin)
@@ -133,7 +136,6 @@ class ExplosiveBarrel extends StaticBody3D:
 				elif d < 65.0 and z.has_method("hear_noise"):
 					z.hear_noise(origin, 65.0)
 
-		# Mild danger to player standing right next to barrel
 		var player: Node = get_tree().get_first_node_in_group("player")
 		if player is Node3D:
 			var pd: float = player.global_position.distance_to(origin)
@@ -142,7 +144,6 @@ class ExplosiveBarrel extends StaticBody3D:
 			if player.has_method("add_camera_shake") and pd < 28.0:
 				player.add_camera_shake(lerpf(0.55, 0.12, pd / 28.0))
 
-		# Staggered 0.12s chain detonation on nearby barrels (no lambda on freed node!)
 		for other in get_tree().get_nodes_in_group("explosive_barrels"):
 			if other != self and is_instance_valid(other) and other is Node3D:
 				var bd: float = other.global_position.distance_to(origin)
@@ -193,12 +194,11 @@ var _industrial_mats: Array[Material] = []
 var _sidewalk_mat: Material
 var _curb_mat: Material
 var _park_grass_mat: Material
-var _window_warm_mat: Material
-var _window_cool_mat: Material
 var _stripe_mat: Material
 var _crosswalk_mat: Material
 var _concrete_mat: Material
 var _dark_metal_mat: Material
+var _wire_mat: Material
 var _rust_mat: Material
 var _wood_mat: Material
 var _hazard_yellow_mat: Material
@@ -217,36 +217,88 @@ func _init_materials() -> void:
 		return
 	_materials_ready = true
 
-	_sidewalk_mat = MeshFactory.make_cel_material(Color(0.32, 0.33, 0.36), 0.9, Color.BLACK, 0.0, 0.0)
-	_curb_mat = MeshFactory.make_cel_material(Color(0.46, 0.45, 0.43), 0.88, Color.BLACK, 0.0, 0.0)
-	_park_grass_mat = MeshFactory.make_cel_material(Color(0.22, 0.32, 0.2), 0.94, Color.BLACK, 0.0, 0.0)
-	_window_warm_mat = MeshFactory.make_cel_material(Color(0.95, 0.78, 0.42), 0.24, Color(0.98, 0.74, 0.32), 0.95, 0.0)
-	_window_cool_mat = MeshFactory.make_cel_material(Color(0.54, 0.84, 0.96), 0.24, Color(0.32, 0.78, 0.95), 0.85, 0.0)
-	_stripe_mat = MeshFactory.make_cel_material(Color(0.86, 0.72, 0.26), 0.7, Color.BLACK, 0.0, 0.0)
-	_crosswalk_mat = MeshFactory.make_cel_material(Color(0.76, 0.78, 0.8), 0.82, Color.BLACK, 0.0, 0.0)
-	_concrete_mat = MeshFactory.make_cel_material(Color(0.52, 0.51, 0.49), 0.9, Color.BLACK, 0.0, 0.013)
-	_dark_metal_mat = MeshFactory.make_cel_material(Color(0.2, 0.22, 0.26), 0.6, Color.BLACK, 0.0, 0.013)
-	_rust_mat = MeshFactory.make_cel_material(Color(0.52, 0.31, 0.22), 0.84, Color.BLACK, 0.0, 0.013)
-	_wood_mat = MeshFactory.make_cel_material(Color(0.48, 0.35, 0.22), 0.9, Color.BLACK, 0.0, 0.012)
-	_hazard_yellow_mat = MeshFactory.make_cel_material(Color(0.94, 0.74, 0.16), 0.52, Color(0.7, 0.5, 0.08), 0.35, 0.012)
-	_sign_green_mat = MeshFactory.make_cel_material(Color(0.14, 0.42, 0.28), 0.52, Color(0.08, 0.22, 0.14), 0.25, 0.012)
+	# Configure wet_road.gdshader with painterly sunlit Tokyo asphalt + moss cracks + sakura petals
+	var road_mat: ShaderMaterial = MeshFactory.get_road_material()
+	if road_mat:
+		road_mat.set_shader_parameter("base_color", Color(0.28, 0.27, 0.32))
+		road_mat.set_shader_parameter("puddle_color", Color(0.76, 0.64, 0.72))
+		road_mat.set_shader_parameter("moss_color", Color(0.28, 0.42, 0.26))
+		road_mat.set_shader_parameter("petal_color", Color(1.0, 0.74, 0.84))
+		road_mat.set_shader_parameter("uv_scale", 0.14)
+		road_mat.set_shader_parameter("moss_amount", 0.30)
+		road_mat.set_shader_parameter("petal_amount", 0.45)
+		road_mat.set_shader_parameter("wetness", 0.26)
+		if ResourceLoader.exists(ASPHALT_TEX_PATH):
+			var atex: Texture2D = load(ASPHALT_TEX_PATH) as Texture2D
+			if atex:
+				road_mat.set_shader_parameter("albedo_tex", atex)
+				road_mat.set_shader_parameter("use_texture", true)
 
-	# Preserve v0.2.0 textured building facade materials!
+	# Sidewalk material with painted pale concrete + iconic yellow tactile strip
+	var sw_mat: ShaderMaterial = MeshFactory.make_cel_material(Color(0.78, 0.76, 0.78), 0.86, Color.BLACK, 0.0, 0.0)
+	if ResourceLoader.exists(SIDEWALK_TEX_PATH):
+		var stex: Texture2D = load(SIDEWALK_TEX_PATH) as Texture2D
+		if stex:
+			sw_mat.set_shader_parameter("albedo_tex", stex)
+			sw_mat.set_shader_parameter("use_texture", true)
+			sw_mat.set_shader_parameter("uv_scale", Vector2(2.0, 2.0))
+	_sidewalk_mat = sw_mat
+
+	_curb_mat = MeshFactory.make_cel_material(Color(0.60, 0.58, 0.62), 0.86, Color.BLACK, 0.0, 0.0)
+	_park_grass_mat = MeshFactory.make_cel_material(Color(0.32, 0.52, 0.30), 0.90, Color.BLACK, 0.0, 0.0)
+	_stripe_mat = MeshFactory.make_cel_material(Color(0.95, 0.86, 0.58), 0.72, Color.BLACK, 0.0, 0.0)
+	_crosswalk_mat = MeshFactory.make_cel_material(Color(0.90, 0.88, 0.86), 0.82, Color.BLACK, 0.0, 0.0)
+	_concrete_mat = MeshFactory.make_cel_material(Color(0.62, 0.60, 0.64), 0.86, Color.BLACK, 0.0, 0.012)
+	_dark_metal_mat = MeshFactory.make_cel_material(Color(0.24, 0.22, 0.28), 0.58, Color.BLACK, 0.0, 0.012)
+	_wire_mat = MeshFactory.make_cel_material(Color(0.14, 0.10, 0.18), 0.7, Color.BLACK, 0.0, 0.0)
+	_rust_mat = MeshFactory.make_cel_material(Color(0.58, 0.36, 0.30), 0.84, Color.BLACK, 0.0, 0.012)
+	_wood_mat = MeshFactory.make_cel_material(Color(0.56, 0.38, 0.26), 0.88, Color.BLACK, 0.0, 0.012)
+	_hazard_yellow_mat = MeshFactory.make_cel_material(Color(0.98, 0.78, 0.24), 0.50, Color(0.75, 0.55, 0.14), 0.25, 0.011)
+	_sign_green_mat = MeshFactory.make_cel_material(Color(0.16, 0.48, 0.36), 0.50, Color(0.10, 0.28, 0.20), 0.22, 0.011)
+
+	# Textured anime Tokyo apartment & office facades (prefers facade_tokyo_a/b via make_facade_material!)
 	var d_idx: int = 0
-	for col in [Color(0.31, 0.35, 0.41), Color(0.28, 0.31, 0.36), Color(0.36, 0.35, 0.4), Color(0.24, 0.29, 0.35)]:
-		_downtown_mats.append(MeshFactory.make_facade_material(col, 0.34, d_idx % 2 == 0, 10 + d_idx))
+	for col in [Color(0.78, 0.74, 0.78), Color(0.58, 0.66, 0.78), Color(0.84, 0.76, 0.72), Color(0.54, 0.60, 0.72)]:
+		var fm: Material = MeshFactory.make_facade_material(col, 0.36, d_idx % 2 == 0, 10 + d_idx)
+		_apply_tokyo_facade_tex(fm, d_idx % 2 == 0)
+		_downtown_mats.append(fm)
 		d_idx += 1
 	var s_idx: int = 0
-	for col in [Color(0.48, 0.43, 0.37), Color(0.44, 0.36, 0.32), Color(0.52, 0.46, 0.39), Color(0.39, 0.42, 0.38)]:
-		_suburban_mats.append(MeshFactory.make_facade_material(col, 0.26, true, 30 + s_idx))
+	for col in [Color(0.86, 0.80, 0.74), Color(0.82, 0.74, 0.70), Color(0.78, 0.82, 0.76), Color(0.88, 0.82, 0.76)]:
+		var fm: Material = MeshFactory.make_facade_material(col, 0.28, true, 30 + s_idx)
+		_apply_tokyo_facade_tex(fm, true)
+		_suburban_mats.append(fm)
 		s_idx += 1
 	var i_idx: int = 0
-	for col in [Color(0.35, 0.34, 0.33), Color(0.4, 0.35, 0.3), Color(0.31, 0.33, 0.34), Color(0.43, 0.39, 0.35)]:
-		_industrial_mats.append(MeshFactory.make_facade_material(col, 0.16, true, 50 + i_idx))
+	for col in [Color(0.62, 0.64, 0.68), Color(0.68, 0.62, 0.60), Color(0.56, 0.60, 0.66), Color(0.70, 0.66, 0.64)]:
+		var fm: Material = MeshFactory.make_facade_material(col, 0.18, true, 50 + i_idx)
+		_apply_tokyo_facade_tex(fm, false)
+		_industrial_mats.append(fm)
 		i_idx += 1
 
-	for col in [Color(0.68, 0.22, 0.2), Color(0.2, 0.44, 0.54), Color(0.66, 0.46, 0.18), Color(0.24, 0.46, 0.32)]:
-		_awning_mats.append(MeshFactory.make_cel_material(col, 0.78, Color.BLACK, 0.0, 0.012))
+	for col in [Color(0.84, 0.28, 0.28), Color(0.18, 0.62, 0.46), Color(0.92, 0.56, 0.22), Color(0.26, 0.48, 0.76)]:
+		_awning_mats.append(MeshFactory.make_cel_material(col, 0.72, Color.BLACK, 0.0, 0.011))
+
+
+func _apply_tokyo_facade_tex(mat: Material, warm_variant: bool) -> void:
+	if mat == null:
+		return
+	var tex_path: String = FACADE_A_TEX_PATH if warm_variant else FACADE_B_TEX_PATH
+	if not ResourceLoader.exists(tex_path):
+		return
+	var tex: Texture2D = load(tex_path) as Texture2D
+	if tex == null:
+		return
+	if mat is ShaderMaterial:
+		var sm: ShaderMaterial = mat as ShaderMaterial
+		sm.set_shader_parameter("albedo_tex", tex)
+		sm.set_shader_parameter("use_texture", true)
+		sm.set_shader_parameter("uv_scale", Vector2(1.0, 1.0))
+	elif mat is StandardMaterial3D:
+		var stm: StandardMaterial3D = mat as StandardMaterial3D
+		stm.albedo_texture = tex
+		if not stm.uv1_triplanar:
+			stm.uv1_scale = Vector3(1.0, 1.0, 1.0)
 
 
 func set_player(player: Node3D) -> void:
@@ -274,23 +326,38 @@ func _process(delta: float) -> void:
 		return
 	_update_chunks()
 
-	# Flicker ambulance & police emergency beacons
+	# Flicker ambulance & police emergency beacons (clamped cleanly)
 	_beacon_timer += delta * 6.5
 	for b in get_tree().get_nodes_in_group("emergency_beacons"):
 		if b is OmniLight3D:
-			b.light_energy = 3.0 if sin(_beacon_timer) > 0.0 else 0.55
+			b.light_energy = 2.8 if sin(_beacon_timer) > 0.0 else 0.55
 
 	# Pulse extraction helipad flares
 	for f in get_tree().get_nodes_in_group("extraction_flares"):
 		if f is OmniLight3D:
-			f.light_energy = 2.8 + sin(_beacon_timer * 1.4 + f.position.x) * 1.1
+			f.light_energy = 2.4 + sin(_beacon_timer * 1.4 + f.position.x) * 0.9
 
-	# Dynamic zombie population scaled by Day/Night
+	# Pacing-coupled zombie spawn director (reads MissionManager.get_pacing_state()!)
 	_spawn_timer -= delta
 	if _spawn_timer <= 0.0:
 		var is_n: bool = GameState.is_night()
-		_spawn_timer = 2.4 if is_n else 4.6
+		var pacing: String = "buildup"
+		var mm: Node = get_tree().get_first_node_in_group("mission_manager")
+		if mm and mm.has_method("get_pacing_state"):
+			pacing = str(mm.get_pacing_state())
+		if mm and mm.has_method("is_holdout_active") and bool(mm.is_holdout_active()):
+			pacing = "peak"
+
+		var base_cd: float = 2.4 if is_n else 4.6
 		var cap: int = MAX_ZOMBIES if is_n else int(float(MAX_ZOMBIES) * 0.65)
+		match pacing:
+			"relax":
+				base_cd = 10.5
+				cap = int(float(cap) * 0.5)
+			"peak":
+				base_cd = 1.8 if is_n else 2.6
+				cap = MAX_ZOMBIES
+		_spawn_timer = base_cd
 		if get_tree().get_nodes_in_group("zombies").size() < cap:
 			_spawn_zombie_near_player(is_n)
 
@@ -342,7 +409,7 @@ func _build_chunk(coord: Vector2i) -> Node3D:
 	var is_artery_ns: bool = coord.x == 0
 	var is_artery_ew: bool = coord.y == 0
 
-	# Base ground plane (wet asphalt road grid)
+	# Base ground plane (sun-warmed cracked Tokyo asphalt)
 	var ground := MeshInstance3D.new()
 	var plane := BoxMesh.new()
 	plane.size = Vector3(CHUNK_SIZE, 0.2, CHUNK_SIZE)
@@ -358,10 +425,10 @@ func _build_chunk(coord: Vector2i) -> Node3D:
 	sb.add_child(cs)
 	ground.add_child(sb)
 
-	# Road dashes & crosswalk zebra stripes for crisp intersection readability
+	# Road dashes & crosswalk zebra stripes
 	for i in [-22.0, -14.0, 14.0, 22.0]:
-		MeshFactory.add_box(chunk, Vector3(0.32, 0.02, 3.6), Vector3(0.0, 0.01, i), _stripe_mat)
-		MeshFactory.add_box(chunk, Vector3(3.6, 0.02, 0.32), Vector3(i, 0.01, 0.0), _stripe_mat)
+		MeshFactory.add_box(chunk, Vector3(0.30, 0.02, 3.6), Vector3(0.0, 0.01, i), _stripe_mat)
+		MeshFactory.add_box(chunk, Vector3(3.6, 0.02, 0.30), Vector3(i, 0.01, 0.0), _stripe_mat)
 
 	for s in [-5.0, -3.0, -1.0, 1.0, 3.0, 5.0]:
 		MeshFactory.add_box(chunk, Vector3(0.85, 0.02, 2.2), Vector3(s, 0.012, -8.2), _crosswalk_mat)
@@ -369,13 +436,12 @@ func _build_chunk(coord: Vector2i) -> Node3D:
 		MeshFactory.add_box(chunk, Vector3(2.2, 0.02, 0.85), Vector3(-8.2, 0.012, s), _crosswalk_mat)
 		MeshFactory.add_box(chunk, Vector3(2.2, 0.02, 0.85), Vector3(8.2, 0.012, s), _crosswalk_mat)
 
-	# Sidewalk pads + curb trims at four corners
+	# Sidewalk pads (sidewalk_tokyo.png!) + crisp raised curbs
 	var quad_size: float = (CHUNK_SIZE - ROAD_WIDTH) * 0.5
 	var offset: float = (ROAD_WIDTH + quad_size) * 0.5
 	for sx in [-1.0, 1.0]:
 		for sz in [-1.0, 1.0]:
 			MeshFactory.add_box(chunk, Vector3(quad_size, 0.16, quad_size), Vector3(sx * offset, 0.08, sz * offset), _sidewalk_mat)
-			# Crisp raised curb along road edges for depth readability
 			MeshFactory.add_box(chunk, Vector3(quad_size, 0.2, 0.28), Vector3(sx * offset, 0.1, sz * (ROAD_WIDTH * 0.5 + 0.14)), _curb_mat)
 			MeshFactory.add_box(chunk, Vector3(0.28, 0.2, quad_size), Vector3(sx * (ROAD_WIDTH * 0.5 + 0.14), 0.1, sz * offset), _curb_mat)
 
@@ -386,10 +452,13 @@ func _build_chunk(coord: Vector2i) -> Node3D:
 		lamp.rotation.y = 0.0 if sx > 0.0 else PI
 		chunk.add_child(lamp)
 
-	# Highway artery guardrails & overhead gantry arches for leading lines
+	# Arterial highway guardrails, utility poles + drooping wires & overhead arches
 	if is_artery_ns and coord != Vector2i(0, 0) and coord != Vector2i(0, -4):
 		_add_guardrail(chunk, Vector3(-ROAD_WIDTH * 0.5 - 0.35, 0.0, -18.5), 11.0, 0.0)
 		_add_guardrail(chunk, Vector3(ROAD_WIDTH * 0.5 + 0.35, 0.0, 18.5), 11.0, 0.0)
+		_add_utility_pole(chunk, Vector3(-7.8, 0.16, -10.5), 0.0)
+		_add_utility_pole(chunk, Vector3(7.8, 0.16, -10.5), PI)
+		_add_catenary_wires(chunk, Vector3(-7.8, 9.06, -10.5), Vector3(7.8, 9.06, -10.5), 1.05, 3)
 		if absi(coord.y) % 2 == 1:
 			_add_highway_arch(chunk, Vector3(0.0, 0.0, -19.0), 0.0)
 	if is_artery_ew and coord != Vector2i(0, 0) and coord != Vector2i(2, 0):
@@ -403,68 +472,76 @@ func _build_chunk(coord: Vector2i) -> Node3D:
 		_populate_landmark(chunk, lm, rng)
 		return chunk
 
-	# Procedural city blocks styled by district
+	# Procedural Tokyo city blocks styled by district
 	var mat_pool: Array[Material] = _downtown_mats if district == "downtown" else (_industrial_mats if district == "industrial" else _suburban_mats)
+	var konbini_placed: bool = false
 	for sx in [-1.0, 1.0]:
 		for sz in [-1.0, 1.0]:
+			if not konbini_placed and district != "industrial" and rng.randf() < 0.24:
+				konbini_placed = true
+				var kpos := Vector3(sx * 14.5, 0.16, sz * 14.5)
+				# build_konbini() already includes a vending machine & recycling bins right in front
+				_add_konbini(chunk, kpos, -PI * 0.5 if sx > 0.0 else PI * 0.5)
+				continue
+
 			if rng.randf() < 0.84:
 				var w: float = rng.randf_range(9.0, 14.5)
 				var d: float = rng.randf_range(9.0, 14.5)
 				var h: float = 12.0
 				match district:
 					"downtown":
-						h = rng.randf_range(12.0, 27.0)
+						h = rng.randf_range(13.0, 28.0)
 					"industrial":
 						h = rng.randf_range(7.5, 15.0)
 					_:
-						h = rng.randf_range(6.0, 12.0)
+						h = rng.randf_range(6.5, 12.5)
 				var bmat: Material = mat_pool[rng.randi() % mat_pool.size()]
 				var bpos := Vector3(sx * offset, h * 0.5, sz * offset)
 				MeshFactory.add_box(chunk, Vector3(w, h, d), bpos, bmat, Vector3.ZERO, true)
 				MeshFactory.add_box(chunk, Vector3(w + 0.4, 0.55, d + 0.4), Vector3(bpos.x, h + 0.2, bpos.z), _dark_metal_mat)
 
-				# Storefront awning facing the road
 				if rng.randf() < 0.62:
 					var amat: Material = _awning_mats[rng.randi() % _awning_mats.size()]
 					var awning_z: float = bpos.z - sz * (d * 0.5 + 0.85)
 					MeshFactory.add_box(chunk, Vector3(minf(w - 2.0, 6.2), 0.28, 1.8), Vector3(bpos.x, 3.3, awning_z), amat, Vector3(sz * 0.24, 0.0, 0.0))
 
-				# Rooftop clutter: AC unit, water tower, or billboard
 				var roof_roll: float = rng.randf()
 				if district == "industrial" and roof_roll < 0.34:
 					_add_water_tower(chunk, Vector3(bpos.x + rng.randf_range(-1.8, 1.8), h + 0.45, bpos.z + rng.randf_range(-1.8, 1.8)))
-				elif district == "downtown" and roof_roll < 0.26:
+				elif district == "downtown" and roof_roll < 0.30:
 					_add_billboard(chunk, Vector3(bpos.x, h + 0.45, bpos.z - sz * (d * 0.3)), 0.0 if sz > 0.0 else PI)
 				elif roof_roll < 0.72:
 					_add_ac_unit(chunk, Vector3(bpos.x + rng.randf_range(-2.2, 2.2), h + 0.45, bpos.z + rng.randf_range(-2.2, 2.2)))
 			else:
-				# District-themed open quadrant vignette (park / fuel depot / rubble lot)
 				var qpos := Vector3(sx * offset, 0.16, sz * offset)
 				if district == "suburban":
 					_build_pocket_park(chunk, qpos, rng)
 				elif district == "industrial":
 					_build_fuel_depot(chunk, qpos, rng)
 				else:
-					_add_dead_tree(chunk, qpos + Vector3(rng.randf_range(-3.0, 3.0), 0.0, rng.randf_range(-3.0, 3.0)), rng)
-					_add_rubble_pile(chunk, qpos + Vector3(rng.randf_range(-3.5, 3.5), 0.0, rng.randf_range(-3.5, 3.5)))
+					_add_sakura_tree(chunk, qpos + Vector3(rng.randf_range(-2.5, 2.5), 0.0, rng.randf_range(-2.5, 2.5)), rng)
+					_add_grass_tuft(chunk, qpos + Vector3(rng.randf_range(-3.0, 3.0), 0.0, rng.randf_range(-3.0, 3.0)), 1.3)
 
-	# Environmental storytelling props along sidewalks (keeps driving lanes clean!)
 	_scatter_street_props(chunk, district, is_artery_ns or is_artery_ew, rng)
 
-	# Occasional parked wreck / ambulance near sidewalk shoulder
-	if rng.randf() < 0.54:
-		var is_amb: bool = rng.randf() < 0.24
-		var veh: Node3D = MeshFactory.build_ambulance() if is_amb else MeshFactory.build_pickup_truck(false)
-		var vx: float = (4.1 if rng.randf() < 0.5 else -4.1)
+	# Occasional abandoned Tokyo City Bus, ambulance, or pickup wreck
+	if rng.randf() < 0.56:
+		var vroll: float = rng.randf()
+		var vx: float = 3.8 if rng.randf() < 0.5 else -3.8
 		var vz: float = rng.randf_range(-17.0, 17.0)
-		veh.position = Vector3(vx, 0.0, vz)
-		veh.rotation.y = rng.randf_range(-0.35, 0.35) + (0.0 if rng.randf() < 0.5 else PI)
-		chunk.add_child(veh)
-		if is_amb:
-			var b: Node = veh.find_child("EmergencyBeacon", true, false)
-			if b:
-				b.add_to_group("emergency_beacons")
-		_add_traffic_cone(chunk, Vector3(vx + (1.6 if vx < 0.0 else -1.6), 0.0, vz + 2.6))
+		if vroll < 0.22:
+			_add_city_bus(chunk, Vector3(vx, 0.0, vz), rng.randf_range(-0.28, 0.28) + (0.0 if rng.randf() < 0.5 else PI))
+		else:
+			var is_amb: bool = vroll < 0.42
+			var veh: Node3D = MeshFactory.build_ambulance() if is_amb else MeshFactory.build_pickup_truck(false)
+			veh.position = Vector3(vx, 0.0, vz)
+			veh.rotation.y = rng.randf_range(-0.35, 0.35) + (0.0 if rng.randf() < 0.5 else PI)
+			chunk.add_child(veh)
+			if is_amb:
+				var b: Node = veh.find_child("EmergencyBeacon", true, false)
+				if b:
+					b.add_to_group("emergency_beacons")
+		_add_traffic_cone(chunk, Vector3(vx + (1.7 if vx < 0.0 else -1.7), 0.0, vz + 2.6))
 
 	# Procedural loot pickups along sidewalks
 	var loot_count: int = rng.randi_range(1, 3)
@@ -485,9 +562,10 @@ func _build_pocket_park(chunk: Node3D, center: Vector3, rng: RandomNumberGenerat
 	MeshFactory.add_box(chunk, Vector3(13.0, 0.08, 13.0), center + Vector3(0.0, 0.04, 0.0), _park_grass_mat)
 	MeshFactory.add_box(chunk, Vector3(13.4, 0.14, 0.35), center + Vector3(0.0, 0.07, 6.5), _curb_mat)
 	MeshFactory.add_box(chunk, Vector3(13.4, 0.14, 0.35), center + Vector3(0.0, 0.07, -6.5), _curb_mat)
-	_add_dead_tree(chunk, center + Vector3(-3.4, 0.08, -2.8), rng)
-	_add_dead_tree(chunk, center + Vector3(3.2, 0.08, 2.5), rng)
-	# Simple low-poly park bench
+	_add_sakura_tree(chunk, center + Vector3(-3.4, 0.08, -2.8), rng)
+	_add_sakura_tree(chunk, center + Vector3(3.4, 0.08, 2.6), rng)
+	_add_grass_tuft(chunk, center + Vector3(-1.8, 0.08, 2.6), 1.2)
+	_add_grass_tuft(chunk, center + Vector3(2.2, 0.08, -3.2), 1.3)
 	MeshFactory.add_box(chunk, Vector3(2.4, 0.14, 0.6), center + Vector3(0.0, 0.55, 0.0), _wood_mat, Vector3.ZERO, true)
 	MeshFactory.add_box(chunk, Vector3(2.4, 0.52, 0.12), center + Vector3(0.0, 0.85, -0.26), _wood_mat)
 
@@ -511,14 +589,24 @@ func _scatter_street_props(chunk: Node3D, district: String, is_artery: bool, rng
 		var dx: float = 10.5 if rng.randf() < 0.5 else -10.5
 		_add_dumpster(chunk, Vector3(dx, 0.16, rng.randf_range(10.0, 15.0) * (-1.0 if rng.randf() < 0.5 else 1.0)), rng.randf_range(-0.18, 0.18))
 
-	var tree_count: int = 2 if district == "suburban" else 1
-	for t in range(tree_count):
-		if rng.randf() < 0.72:
-			var tx: float = (1.0 if rng.randf() < 0.5 else -1.0) * rng.randf_range(9.2, 13.5)
-			var tz: float = (1.0 if rng.randf() < 0.5 else -1.0) * rng.randf_range(9.2, 13.5)
-			_add_dead_tree(chunk, Vector3(tx, 0.16, tz), rng)
+	# Lush blooming Sakura trees along Tokyo avenues & sidewalks
+	var sakura_count: int = 2 if district == "suburban" else 1
+	for t in range(sakura_count):
+		if rng.randf() < (0.85 if district != "industrial" else 0.35):
+			var tx: float = (1.0 if rng.randf() < 0.5 else -1.0) * rng.randf_range(9.2, 12.8)
+			var tz: float = (1.0 if rng.randf() < 0.5 else -1.0) * rng.randf_range(9.5, 16.5)
+			_add_sakura_tree(chunk, Vector3(tx, 0.16, tz), rng)
 
-	# Keep arterial roads wide & clear for vehicles!
+	# Glowing vending machine along downtown/suburban curbs
+	if district != "industrial" and rng.randf() < 0.45:
+		var vx_side: float = 1.0 if rng.randf() < 0.5 else -1.0
+		_add_vending_machine(chunk, Vector3(vx_side * 8.6, 0.16, rng.randf_range(-16.0, 16.0)), -PI * 0.5 if vx_side > 0.0 else PI * 0.5, rng.randi() % 2)
+
+	# Overgrown grass tufts hugging cracked road curbs
+	for gi in range(3):
+		var gx_side: float = 1.0 if rng.randf() < 0.5 else -1.0
+		_add_grass_tuft(chunk, Vector3(gx_side * rng.randf_range(6.4, 7.6), 0.05, rng.randf_range(-20.0, 20.0)), rng.randf_range(0.85, 1.25))
+
 	if not is_artery and rng.randf() < 0.42:
 		_add_barricade(chunk, Vector3(rng.randf_range(-4.5, 4.5), 0.0, 22.0 if rng.randf() < 0.5 else -22.0), rng.randf_range(-0.3, 0.3))
 	if rng.randf() < 0.62:
@@ -532,40 +620,68 @@ func _scatter_street_props(chunk: Node3D, district: String, is_artery: bool, rng
 func _populate_landmark(chunk: Node3D, kind: String, rng: RandomNumberGenerator) -> void:
 	match kind:
 		"gas_station":
-			# Safe bastion hub: wide north arterial sightline, uncluttered workbench & truck
+			# ICONIC OPENING TOKYO SUNSET AVENUE (chunk 0,0 looking north -Z!)
+			# West side: weathered Japanese fuel stop + workbench + drivable pickup (pylon at x=-13.2!)
 			var gs: Node3D = MeshFactory.build_gas_station()
 			gs.position = Vector3(-5.0, 0.0, -5.0)
 			chunk.add_child(gs)
-			var amb: Node3D = MeshFactory.build_ambulance()
-			amb.position = Vector3(11.5, 0.0, -7.2)
-			amb.rotation.y = -0.65
-			chunk.add_child(amb)
-			var b: Node = amb.find_child("EmergencyBeacon", true, false)
-			if b:
-				b.add_to_group("emergency_beacons")
 			var truck := VehicleController.new()
 			truck.name = "StarterPickup"
 			truck.position = Vector3(-9.5, 0.0, 6.5)
 			truck.rotation.y = -0.4
 			chunk.add_child(truck)
-			# Preserve v0.2.0 steel/wood/cyan-trim workbench!
-			var wb_mat: ShaderMaterial = MeshFactory.make_cel_material(Color(0.18, 0.24, 0.3), 0.55, Color.BLACK, 0.0, 0.013)
-			var wb_trim: ShaderMaterial = MeshFactory.make_cel_material(Color(0.16, 0.78, 0.94), 0.2, Color(0.14, 0.76, 0.92), 0.9, 0.0)
+			var wb_mat: ShaderMaterial = MeshFactory.make_cel_material(Color(0.18, 0.24, 0.3), 0.55, Color.BLACK, 0.0, 0.012)
+			var wb_trim: ShaderMaterial = MeshFactory.make_cel_material(Color(0.16, 0.78, 0.94), 0.2, Color(0.14, 0.76, 0.92), 0.85, 0.0)
 			var wb: MeshInstance3D = MeshFactory.add_box(chunk, Vector3(1.9, 0.95, 1.0), Vector3(-6.0, 0.48, -2.5), wb_mat, Vector3.ZERO, true)
 			MeshFactory.add_box(wb, Vector3(2.0, 0.1, 1.1), Vector3(0.0, 0.48, 0.0), _wood_mat)
 			MeshFactory.add_box(wb, Vector3(1.85, 0.06, 0.08), Vector3(0.0, 0.42, 0.54), wb_trim)
 			wb.add_to_group("workbenches")
-			# Flanking perimeter cover keeping north road & camera totally open
+
+			# East side: iconic Konbini (includes built-in vending + recycling bins) + extra glowing street vending pair cleanly south!
+			_add_konbini(chunk, Vector3(15.2, 0.16, -13.2), -PI * 0.5)
+			_add_vending_machine(chunk, Vector3(9.0, 0.16, -5.6), -PI * 0.5, 0)
+			_add_vending_machine(chunk, Vector3(9.0, 0.16, -3.9), -PI * 0.5, 1)
+
+			# Framing Sakura trees dropping pink petals right over the sunset avenue!
+			_add_sakura_tree(chunk, Vector3(11.4, 0.16, 10.2), rng)
+			_add_sakura_tree(chunk, Vector3(10.8, 0.16, -22.2), rng)
+			_add_sakura_tree(chunk, Vector3(-13.8, 0.16, -18.5), rng)
+			_add_sakura_tree(chunk, Vector3(-16.2, 0.16, 14.5), rng)
+
+			# Utility poles (height 9.4m, insulators at local y=8.2 & 8.9 -> world y=8.36 & 9.06) + drooping power lines!
+			_add_utility_pole(chunk, Vector3(-7.8, 0.16, -15.5), 0.0)
+			_add_utility_pole(chunk, Vector3(7.8, 0.16, -15.5), PI)
+			_add_utility_pole(chunk, Vector3(-7.8, 0.16, 14.0), 0.0)
+			_add_utility_pole(chunk, Vector3(7.8, 0.16, 14.0), PI)
+			_add_catenary_wires(chunk, Vector3(-7.8, 9.06, -15.5), Vector3(7.8, 9.06, -15.5), 1.15, 3)
+			_add_catenary_wires(chunk, Vector3(-7.8, 8.36, 14.0), Vector3(-7.8, 8.36, -15.5), 1.35, 2)
+			_add_catenary_wires(chunk, Vector3(7.8, 8.36, 14.0), Vector3(7.8, 8.36, -15.5), 1.35, 2)
+
+			# Abandoned City Bus angled cleanly down the avenue (leaves wide west flank for vehicles & camera!)
+			_add_city_bus(chunk, Vector3(2.8, 0.0, -25.0), 0.24)
+			var amb: Node3D = MeshFactory.build_ambulance()
+			amb.position = Vector3(13.2, 0.0, 2.2)
+			amb.rotation.y = -0.82
+			chunk.add_child(amb)
+			var b: Node = amb.find_child("EmergencyBeacon", true, false)
+			if b:
+				b.add_to_group("emergency_beacons")
+
+			# Overgrown Tokyo curb grass tufts & perimeter props
+			for gp in [
+				Vector3(-6.9, 0.04, -10.5), Vector3(-7.1, 0.04, -16.8), Vector3(6.9, 0.04, -6.2),
+				Vector3(7.0, 0.04, -16.0), Vector3(6.8, 0.04, 8.2), Vector3(-6.8, 0.04, 12.2)
+			]:
+				_add_grass_tuft(chunk, gp, rng.randf_range(0.95, 1.35))
+
 			_add_jersey_barrier(chunk, Vector3(-16.5, 0.16, -1.0), 0.18)
 			_add_jersey_barrier(chunk, Vector3(-16.5, 0.16, 4.0), -0.1)
 			_add_dumpster(chunk, Vector3(-16.0, 0.16, -11.5), 0.08)
 			_add_oil_drum(chunk, Vector3(-14.2, 0.16, -11.8), false)
 			_add_oil_drum(chunk, Vector3(-13.4, 0.16, -10.9), true)
-			_add_barricade(chunk, Vector3(14.8, 0.0, 9.5), -0.45)
+			_add_barricade(chunk, Vector3(15.2, 0.0, 10.2), -0.45)
 			_add_traffic_cone(chunk, Vector3(7.6, 0.0, -3.5))
 			_add_traffic_cone(chunk, Vector3(-2.5, 0.0, 10.5))
-			_add_dead_tree(chunk, Vector3(18.0, 0.16, 16.0), rng)
-			_add_dead_tree(chunk, Vector3(-19.0, 0.16, 18.0), rng)
 			_add_road_sign(chunk, Vector3(8.5, 0.16, 8.5), 0.12)
 			for item in [
 				{"type": "ammo_556", "amount": 24, "pos": Vector3(-3.0, 0.0, 6.0)},
@@ -580,19 +696,16 @@ func _populate_landmark(chunk: Node3D, kind: String, rng: RandomNumberGenerator)
 				chunk.add_child(lp)
 
 		"hospital":
-			# Arena 2: Triage courtyard gauntlet + east-wing flank alley + explosive choke barrel
 			var hosp: Node3D = MeshFactory.build_landmark_building("hospital")
 			hosp.position = Vector3(0.0, 0.0, -10.0)
 			chunk.add_child(hosp)
-			# West flank triage canopy tent
-			var tent_mat: ShaderMaterial = MeshFactory.make_cel_material(Color(0.68, 0.71, 0.74), 0.84, Color.BLACK, 0.0, 0.013)
+			var tent_mat: ShaderMaterial = MeshFactory.make_cel_material(Color(0.68, 0.71, 0.74), 0.84, Color.BLACK, 0.0, 0.012)
 			var red_stripe: ShaderMaterial = MeshFactory.make_cel_material(Color(0.78, 0.18, 0.16), 0.45, Color(0.75, 0.16, 0.14), 0.52, 0.0)
 			MeshFactory.add_box(chunk, Vector3(7.5, 0.35, 5.5), Vector3(-11.5, 3.1, 10.0), tent_mat)
 			MeshFactory.add_box(chunk, Vector3(7.6, 0.22, 0.6), Vector3(-11.5, 3.2, 12.5), red_stripe)
 			for tx in [-14.8, -8.2]:
 				for tz in [7.7, 12.3]:
 					MeshFactory.add_box(chunk, Vector3(0.22, 3.1, 0.22), Vector3(tx, 1.55, tz), _dark_metal_mat)
-			# Ambulance choke + explosive barrel
 			var amb: Node3D = MeshFactory.build_ambulance()
 			amb.position = Vector3(10.5, 0.0, 10.0)
 			amb.rotation.y = 0.55
@@ -600,7 +713,8 @@ func _populate_landmark(chunk: Node3D, kind: String, rng: RandomNumberGenerator)
 			var b: Node = amb.find_child("EmergencyBeacon", true, false)
 			if b:
 				b.add_to_group("emergency_beacons")
-			# Cover triangle framing entry lane & east flank loop
+			_add_sakura_tree(chunk, Vector3(-16.5, 0.16, -2.0), rng)
+			_add_vending_machine(chunk, Vector3(-8.2, 0.16, 6.2), PI * 0.5, 1)
 			_add_jersey_barrier(chunk, Vector3(-5.2, 0.0, 15.8), 0.12)
 			_add_jersey_barrier(chunk, Vector3(5.2, 0.0, 15.8), -0.12)
 			_add_jersey_barrier(chunk, Vector3(0.0, 0.0, 10.8), 0.0)
@@ -608,7 +722,6 @@ func _populate_landmark(chunk: Node3D, kind: String, rng: RandomNumberGenerator)
 			_add_traffic_cone(chunk, Vector3(-1.8, 0.0, 15.8))
 			_add_traffic_cone(chunk, Vector3(1.8, 0.0, 15.8))
 			spawn_explosive_barrel(chunk, Vector3(6.8, 0.0, 9.2))
-			# Risk/reward east-wing medical stash
 			_spawn_landmark_loot(chunk, rng, ["medkit", "water", "ammo_556"])
 			var bonus_med := LootPickup.new()
 			bonus_med.loot_type = "medkit"
@@ -617,14 +730,14 @@ func _populate_landmark(chunk: Node3D, kind: String, rng: RandomNumberGenerator)
 			chunk.add_child(bonus_med)
 
 		"police":
-			# Arena 3: Fortified checkpoint killzone vs Riot units + west flank alley + 2 explosive barrels
 			var pol: Node3D = MeshFactory.build_landmark_building("police")
 			pol.position = Vector3(0.0, 0.0, -10.0)
 			chunk.add_child(pol)
 			var truck2 := VehicleController.new()
 			truck2.position = Vector3(-13.5, 0.0, 6.0)
 			chunk.add_child(truck2)
-			# Angled killzone jersey-barrier funnel
+			_add_sakura_tree(chunk, Vector3(15.8, 0.16, 13.0), rng)
+			_add_vending_machine(chunk, Vector3(10.5, 0.16, -2.0), -PI * 0.5, 0)
 			_add_jersey_barrier(chunk, Vector3(-6.2, 0.0, 12.2), 0.24)
 			_add_jersey_barrier(chunk, Vector3(6.2, 0.0, 12.2), -0.24)
 			_add_barricade(chunk, Vector3(0.0, 0.0, 14.0), 0.0)
@@ -635,7 +748,7 @@ func _populate_landmark(chunk: Node3D, kind: String, rng: RandomNumberGenerator)
 			spawn_explosive_barrel(chunk, Vector3(-4.2, 0.0, 10.8))
 			spawn_explosive_barrel(chunk, Vector3(4.2, 0.0, 10.8))
 			var blue_light := OmniLight3D.new()
-			blue_light.light_color = Color(0.22, 0.58, 1.0)
+			blue_light.light_color = Color(0.28, 0.62, 1.0)
 			blue_light.light_energy = 2.4
 			blue_light.omni_range = 16.0
 			blue_light.position = Vector3(0.0, 2.5, 11.5)
@@ -649,11 +762,11 @@ func _populate_landmark(chunk: Node3D, kind: String, rng: RandomNumberGenerator)
 			chunk.add_child(bonus_ammo)
 
 		"overpass":
-			# Arena 4: Multi-lane broken highway rubble arena + diagonal cover + 2 explosive barrels
 			var op: Node3D = MeshFactory.build_landmark_building("overpass")
 			chunk.add_child(op)
 			_add_rubble_pile(chunk, Vector3(-4.2, 0.0, 8.8))
 			_add_rubble_pile(chunk, Vector3(4.5, 0.0, -7.8))
+			_add_city_bus(chunk, Vector3(-10.5, 0.0, 11.0), 0.72)
 			_add_jersey_barrier(chunk, Vector3(-7.0, 0.0, 4.5), 0.55)
 			_add_jersey_barrier(chunk, Vector3(7.0, 0.0, -2.5), -0.55)
 			_add_barricade(chunk, Vector3(0.0, 0.0, 13.8), 0.18)
@@ -668,13 +781,11 @@ func _populate_landmark(chunk: Node3D, kind: String, rng: RandomNumberGenerator)
 			_spawn_landmark_loot(chunk, rng, ["fuel", "scrap", "throwable"])
 
 		"radio_tower":
-			# Arena 5: Fenced compound holdout with outer/inner defense rings + 2 gate barrels
 			var rt: Node3D = MeshFactory.build_landmark_building("radio_tower")
 			chunk.add_child(rt)
 			for fx in [-12.5, 12.5]:
 				for fz in [-12.0, -4.0, 4.0, 12.0]:
 					MeshFactory.add_box(chunk, Vector3(0.32, 2.8, 0.32), Vector3(fx, 1.4, fz), _dark_metal_mat, Vector3.ZERO, true)
-				# Leave flank breach gap between z=-4 and z=4 for tactical loops!
 				MeshFactory.add_box(chunk, Vector3(0.14, 0.18, 8.0), Vector3(fx, 2.3, -8.0), _dark_metal_mat)
 				MeshFactory.add_box(chunk, Vector3(0.14, 0.18, 8.0), Vector3(fx, 2.3, 8.0), _dark_metal_mat)
 				MeshFactory.add_box(chunk, Vector3(0.14, 0.18, 8.0), Vector3(fx, 1.3, -8.0), _dark_metal_mat)
@@ -689,23 +800,23 @@ func _populate_landmark(chunk: Node3D, kind: String, rng: RandomNumberGenerator)
 			_spawn_landmark_loot(chunk, rng, ["scrap", "ammo_556", "medkit"])
 
 		"extraction":
-			# Arena 6: Climax multi-lane defense helipad + 8 flares + perimeter cover + 2 explosive barrels
 			var ex: Node3D = MeshFactory.build_landmark_building("extraction")
 			chunk.add_child(ex)
-			var flare_mat: ShaderMaterial = MeshFactory.make_cel_material(Color(0.28, 1.0, 0.52), 0.2, Color(0.22, 0.95, 0.45), 1.35, 0.0)
+			var flare_mat: ShaderMaterial = MeshFactory.make_cel_material(Color(0.28, 1.0, 0.56), 0.2, Color(0.22, 0.95, 0.48), 1.3, 0.0)
 			for i in range(8):
 				var ang: float = float(i) * TAU / 8.0
 				var fp := Vector3(cos(ang) * 10.2, 0.38, sin(ang) * 10.2)
 				MeshFactory.add_cyl(chunk, 0.2, 0.26, 0.52, fp, flare_mat, 8)
 				if i % 2 == 0:
 					var fl := OmniLight3D.new()
-					fl.light_color = Color(0.25, 1.0, 0.48)
-					fl.light_energy = 2.8
+					fl.light_color = Color(0.25, 1.0, 0.52)
+					fl.light_energy = 2.4
 					fl.omni_range = 10.0
 					fl.position = fp + Vector3(0.0, 0.8, 0.0)
 					fl.add_to_group("extraction_flares")
 					chunk.add_child(fl)
-			# 4-way perimeter tactical cover ring
+			_add_sakura_tree(chunk, Vector3(-17.5, 0.16, -16.5), rng)
+			_add_sakura_tree(chunk, Vector3(17.5, 0.16, -16.5), rng)
 			_add_jersey_barrier(chunk, Vector3(-13.8, 0.0, 5.5), 0.4)
 			_add_jersey_barrier(chunk, Vector3(13.8, 0.0, 5.5), -0.4)
 			_add_jersey_barrier(chunk, Vector3(-13.8, 0.0, -5.5), -0.4)
@@ -730,7 +841,95 @@ func _spawn_landmark_loot(chunk: Node3D, rng: RandomNumberGenerator, guaranteed_
 		chunk.add_child(lp)
 
 
-# --- Low-poly prop builders (delegating to MeshFactory rich builders) ---
+# --- Tokyo Anime Props (direct static calls to @characters MeshFactory builders) ---
+
+func _add_konbini(parent: Node3D, pos: Vector3, rot_y: float) -> void:
+	var n: Node3D = MeshFactory.build_konbini()
+	n.position = pos
+	n.rotation.y = rot_y
+	parent.add_child(n)
+
+
+func _add_vending_machine(parent: Node3D, pos: Vector3, rot_y: float, variant: int) -> void:
+	var n: Node3D = MeshFactory.build_vending_machine(variant)
+	n.position = pos
+	n.rotation.y = rot_y
+	parent.add_child(n)
+
+
+func _add_sakura_tree(parent: Node3D, pos: Vector3, rng: RandomNumberGenerator) -> void:
+	var n: Node3D = MeshFactory.build_sakura_tree(rng.randi())
+	n.position = pos
+	n.rotation.y = rng.randf() * TAU
+	parent.add_child(n)
+
+
+func _add_city_bus(parent: Node3D, pos: Vector3, rot_y: float) -> void:
+	var n: Node3D = MeshFactory.build_city_bus()
+	n.position = pos
+	n.rotation.y = rot_y
+	parent.add_child(n)
+
+
+func _add_utility_pole(parent: Node3D, pos: Vector3, rot_y: float) -> void:
+	var n: Node3D = MeshFactory.build_utility_pole()
+	n.position = pos
+	n.rotation.y = rot_y
+	parent.add_child(n)
+
+
+func _add_grass_tuft(parent: Node3D, pos: Vector3, scale_val: float) -> void:
+	var seed_val: int = int(absf(pos.x * 5.0 + pos.z * 11.0))
+	var n: Node3D = MeshFactory.build_grass_tuft(seed_val)
+	n.position = pos
+	n.scale = Vector3.ONE * scale_val
+	n.rotation.y = float(seed_val % 8) * 0.78
+	parent.add_child(n)
+
+
+func _add_recycling_bins(parent: Node3D, pos: Vector3, rot_y: float) -> void:
+	var n: Node3D = MeshFactory.build_recycling_bins()
+	n.position = pos
+	n.rotation.y = rot_y
+	parent.add_child(n)
+
+
+func _add_catenary_wires(parent: Node3D, a: Vector3, b: Vector3, sag: float, wire_count: int) -> void:
+	var segments: int = 5
+	var offsets: Array[float] = [-1.18, 1.18]
+	if wire_count >= 3:
+		offsets = [-1.18, 0.0, 1.18]
+	for wi in range(mini(wire_count, offsets.size())):
+		var lat: float = offsets[wi]
+		var span_dir: Vector3 = (b - a).normalized()
+		var side_vec: Vector3 = Vector3(-span_dir.z, 0.0, span_dir.x)
+		var off: Vector3 = side_vec * lat
+		var pa: Vector3 = a + off
+		var pb: Vector3 = b + off
+		for si in range(segments):
+			var t0: float = float(si) / float(segments)
+			var t1: float = float(si + 1) / float(segments)
+			var p0: Vector3 = pa.lerp(pb, t0) - Vector3(0.0, sin(t0 * PI) * sag, 0.0)
+			var p1: Vector3 = pa.lerp(pb, t1) - Vector3(0.0, sin(t1 * PI) * sag, 0.0)
+			var mid: Vector3 = (p0 + p1) * 0.5
+			var diff: Vector3 = p1 - p0
+			var len_val: float = diff.length()
+			if len_val < 0.05:
+				continue
+			var mi := MeshInstance3D.new()
+			var bm := BoxMesh.new()
+			bm.size = Vector3(0.045, 0.045, len_val + 0.04)
+			mi.mesh = bm
+			mi.material_override = _wire_mat
+			mi.position = mid
+			parent.add_child(mi)
+			if parent.is_inside_tree():
+				mi.look_at(p1 + parent.global_position, Vector3.UP)
+			else:
+				mi.look_at_from_position(mid, p1, Vector3.UP)
+
+
+# --- Standard prop wrappers (delegating to existing MeshFactory builders) ---
 
 func _add_barricade(parent: Node3D, pos: Vector3, rot_y: float) -> void:
 	var n: Node3D = MeshFactory.build_barricade(3.2, true)
@@ -747,16 +946,9 @@ func _add_jersey_barrier(parent: Node3D, pos: Vector3, rot_y: float) -> void:
 
 
 func _add_dumpster(parent: Node3D, pos: Vector3, rot_y: float) -> void:
-	var n: Node3D = MeshFactory.build_dumpster(Color(0.18, 0.34, 0.24))
+	var n: Node3D = MeshFactory.build_dumpster(Color(0.22, 0.38, 0.30))
 	n.position = pos
 	n.rotation.y = rot_y
-	parent.add_child(n)
-
-
-func _add_dead_tree(parent: Node3D, pos: Vector3, rng: RandomNumberGenerator) -> void:
-	var n: Node3D = MeshFactory.build_dead_tree(rng.randi())
-	n.position = pos
-	n.rotation.y = rng.randf() * TAU
 	parent.add_child(n)
 
 
@@ -802,7 +994,7 @@ func _add_billboard(parent: Node3D, pos: Vector3, rot_y: float) -> void:
 
 
 func _add_oil_drum(parent: Node3D, pos: Vector3, tipped: bool = false) -> void:
-	var col: Color = Color(0.68, 0.22, 0.18) if not tipped else Color(0.24, 0.34, 0.44)
+	var col: Color = Color(0.76, 0.28, 0.24) if not tipped else Color(0.28, 0.38, 0.50)
 	var n: Node3D = MeshFactory.build_oil_drum(col, tipped)
 	n.position = pos
 	n.rotation.y = float(int(absf(pos.x * 3.0 + pos.z * 7.0)) % 6)

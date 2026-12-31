@@ -235,7 +235,7 @@ func _spawn_current_quest() -> void:
 	_active_quest_pickup = p
 
 	# Restrained skyward pulsing light beacon pillar (visible across 56m chunks without bloom blowout)
-	_quest_beacon_root = _build_sky_beacon(Color(1.0, 0.84, 0.24), 44.0, 0.5)
+	_quest_beacon_root = _build_sky_beacon(Color(1.0, 0.76, 0.38), 44.0, 0.48)
 	p.add_child(_quest_beacon_root)
 
 	GameState.quest_updated.emit(q)

@@ -1,6 +1,7 @@
 extends Node3D
-## Root bootstrap scene script for Dead Grid.
-## Hosts the live 3D Title Screen cinematic camera and pauses combat safely while on the title overlay.
+## Root bootstrap scene script for Dead Grid (Style 4: Modern Anime Cel-Shaded Tokyo Sunset).
+## Hosts the live 3D Title Screen cinematic camera, gentle red-scarf breeze animation on title,
+## and pauses combat safely while on the title overlay.
 
 var world_mgr: WorldManager
 var weather: DayNightWeather
@@ -41,15 +42,16 @@ func _ready() -> void:
 	mission_mgr.setup(self)
 	hud.bind(player, world_mgr, mission_mgr)
 
-	# Frame a dramatic starter horde down the wet arterial street so the first frame reads instantly.
+	# Frame a dramatic starter horde down the sunlit Tokyo avenue with clear poster sightlines.
 	_spawn_intro_horde()
 
-	# Dedicated cinematic camera for the live 3D Title Screen (rule-of-thirds survivor + Gas Station + horde)
+	# Dedicated cinematic camera for the live 3D anime Title Screen:
+	# Hero + flowing red scarf on rule-of-thirds right, Gas Station left-mid, Konbini + sakura + sunset sky ahead!
 	_title_cam = Camera3D.new()
 	_title_cam.name = "TitleCamera"
-	_title_cam.fov = 56.0
+	_title_cam.fov = 58.0
 	_title_cam.near = 0.15
-	_title_cam.far = 280.0
+	_title_cam.far = 300.0
 	add_child(_title_cam)
 	_update_title_camera(0.0)
 
@@ -64,6 +66,7 @@ func _process(delta: float) -> void:
 	if _title_cam and not _title_cam.current:
 		_title_cam.current = true
 	_update_title_camera(delta)
+	_animate_title_scarf()
 	_freeze_title_combat()
 
 
@@ -71,10 +74,29 @@ func _update_title_camera(delta: float) -> void:
 	_title_time += delta
 	if _title_cam == null:
 		return
-	var sway_x: float = sin(_title_time * 0.28) * 0.78
-	var sway_y: float = sin(_title_time * 0.52) * 0.11
-	_title_cam.global_position = Vector3(-2.4 + sway_x, 2.65 + sway_y, 13.0)
-	_title_cam.look_at(Vector3(-1.4, 1.55, -14.0), Vector3.UP)
+	var sway_x: float = sin(_title_time * 0.26) * 0.68
+	var sway_y: float = sin(_title_time * 0.50) * 0.10
+	_title_cam.global_position = Vector3(-2.55 + sway_x, 2.35 + sway_y, 11.4)
+	_title_cam.look_at(Vector3(-1.2, 2.25, -16.0), Vector3.UP)
+
+
+func _animate_title_scarf() -> void:
+	if not is_instance_valid(player) or not ("_rig" in player):
+		return
+	var rig: Variant = player.get("_rig")
+	if typeof(rig) != TYPE_DICTIONARY or not (rig as Dictionary).has("scarf_segments"):
+		return
+	var segs: Variant = (rig as Dictionary)["scarf_segments"]
+	if typeof(segs) != TYPE_ARRAY:
+		return
+	var arr: Array = segs
+	for i in range(arr.size()):
+		var seg := arr[i] as Node3D
+		if seg == null:
+			continue
+		var fi: float = float(i)
+		seg.rotation.x = 0.24 + sin(_title_time * 4.2 - fi * 0.85) * (0.09 + fi * 0.03)
+		seg.rotation.y = sin(_title_time * 2.8 - fi * 0.65) * (0.14 + fi * 0.05)
 
 
 func _freeze_title_combat() -> void:
@@ -121,21 +143,21 @@ func _on_game_started() -> void:
 	_intro_toast_shown = true
 	var q: Dictionary = mission_mgr.get_current_quest()
 	if GameState.quest_index == 0:
-		GameState.push_notification("DEAD GRID — GRAB FUEL VALVE BEHIND GAS STATION", Color(1.0, 0.88, 0.4))
+		GameState.push_notification("DEAD GRID — GRAB FUEL VALVE BEHIND FUEL STOP", Color(1.0, 0.84, 0.42))
 	elif str(q.get("id", "done")) != "done":
-		GameState.push_notification("DEAD GRID — %s" % str(q.get("objective", "")).to_upper(), Color(1.0, 0.88, 0.4))
+		GameState.push_notification("DEAD GRID — %s" % str(q.get("objective", "")).to_upper(), Color(1.0, 0.84, 0.42))
 	else:
-		GameState.push_notification("DEAD GRID — FREE ROAM", Color(0.45, 1.0, 0.65))
+		GameState.push_notification("DEAD GRID — FREE ROAM", Color(0.36, 0.96, 0.62))
 
 
 func _spawn_intro_horde() -> void:
 	var roster: Array[Dictionary] = [
-		{"arch": "shambler", "pos": Vector3(-3.6, 0.0, -25.0)},
-		{"arch": "shambler", "pos": Vector3(3.8, 0.0, -28.0)},
-		{"arch": "runner", "pos": Vector3(-0.8, 0.0, -36.0)},
-		{"arch": "crawler", "pos": Vector3(5.6, 0.0, -26.5)},
-		{"arch": "riot", "pos": Vector3(-5.0, 0.0, -38.0)},
-		{"arch": "brute", "pos": Vector3(2.0, 0.0, -48.0)}
+		{"arch": "shambler", "pos": Vector3(-3.8, 0.0, -25.5)},
+		{"arch": "shambler", "pos": Vector3(3.6, 0.0, -29.0)},
+		{"arch": "runner", "pos": Vector3(-0.8, 0.0, -37.0)},
+		{"arch": "crawler", "pos": Vector3(5.6, 0.0, -27.0)},
+		{"arch": "riot", "pos": Vector3(-4.8, 0.0, -39.5)},
+		{"arch": "brute", "pos": Vector3(2.2, 0.0, -49.0)}
 	]
 	for item in roster:
 		var z := ZombieAI.new()

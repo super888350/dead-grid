@@ -14,6 +14,9 @@ signal settings_changed
 signal hit_confirmed(is_headshot: bool, is_kill: bool)
 signal damage_taken(amount: float, source_pos: Vector3)
 signal kill_feed_event(label: String, is_headshot: bool, is_special: bool)
+signal damage_popup(world_pos: Vector3, amount: int, is_headshot: bool, is_kill: bool)
+signal combo_changed(count: int, timer_ratio: float)
+signal dash_triggered
 
 const SAVE_PATH := "user://dead_grid_save.json"
 const DAY_LENGTH_SECONDS := 600.0 # ~10 minutes per full day/night cycle
@@ -156,7 +159,7 @@ var is_crouching: bool = false
 
 # Time & weather
 var day: int = 1
-var time_of_day: float = 16.5 # Start in moody late afternoon/dusk like the concept art
+var time_of_day: float = 16.8 # Start in vibrant golden-blue anime sunset
 var kills: int = 0
 var headshots: int = 0
 
@@ -228,7 +231,12 @@ var voice_vol: float = 1.0
 var show_fps: bool = false
 var aim_assist_enabled: bool = true
 
+const COMBO_WINDOW: float = 4.5
+var combo_count: int = 0
+var combo_timer: float = 0.0
+var best_combo: int = 0
 var _emit_timer: float = 0.0
+var _combo_emit_timer: float = 0.0
 
 
 func _ready() -> void:
@@ -236,6 +244,17 @@ func _ready() -> void:
 
 
 func _process(delta: float) -> void:
+	if combo_count > 0:
+		combo_timer = maxf(0.0, combo_timer - delta)
+		_combo_emit_timer += delta
+		if combo_timer <= 0.0:
+			combo_count = 0
+			_combo_emit_timer = 0.0
+			combo_changed.emit(0, 0.0)
+		elif _combo_emit_timer >= 0.08:
+			_combo_emit_timer = 0.0
+			combo_changed.emit(combo_count, clampf(combo_timer / COMBO_WINDOW, 0.0, 1.0))
+
 	if game_completed:
 		return
 	var hours_per_sec := 24.0 / DAY_LENGTH_SECONDS
@@ -318,8 +337,48 @@ func add_damage(amount: float, source_pos: Vector3 = Vector3.ZERO) -> bool:
 
 func emit_hit_confirmed(is_headshot: bool, is_kill: bool, target_label: String = "", is_special: bool = false) -> void:
 	hit_confirmed.emit(is_headshot, is_kill)
-	if is_kill and not target_label.is_empty():
-		kill_feed_event.emit(target_label, is_headshot, is_special)
+	if is_kill:
+		register_combo_kill()
+		if not target_label.is_empty():
+			kill_feed_event.emit(target_label, is_headshot, is_special)
+
+
+func register_combo_kill() -> void:
+	combo_count += 1
+	combo_timer = COMBO_WINDOW
+	_combo_emit_timer = 0.0
+	if combo_count > best_combo:
+		best_combo = combo_count
+	combo_changed.emit(combo_count, 1.0)
+	if combo_count >= 2:
+		var synth: Node = get_node_or_null("/root/AudioSynth")
+		if synth != null and synth.has_method("has_sfx") and bool(synth.call("has_sfx", "combo_ding")):
+			var pitch: float = clampf(1.0 + float(combo_count - 2) * 0.065, 1.0, 1.55)
+			var played_pitched: bool = false
+			var streams_v: Variant = synth.get("_streams")
+			var pool_v: Variant = synth.get("_pool")
+			if audio_enabled and streams_v is Dictionary and (streams_v as Dictionary).has("combo_ding") and pool_v is Array:
+				var stream_obj: Variant = (streams_v as Dictionary)["combo_ding"]
+				if stream_obj is AudioStream:
+					for ap_v in (pool_v as Array):
+						if ap_v is AudioStreamPlayer and not (ap_v as AudioStreamPlayer).playing:
+							var ap := ap_v as AudioStreamPlayer
+							ap.stream = stream_obj as AudioStream
+							ap.volume_db = -6.5
+							ap.pitch_scale = pitch
+							ap.play()
+							played_pitched = true
+							break
+			if not played_pitched and synth.has_method("play"):
+				synth.call("play", "combo_ding", -6.5, 0.04)
+
+
+func emit_damage_popup(world_pos: Vector3, amount: float, is_headshot: bool, is_kill: bool) -> void:
+	damage_popup.emit(world_pos, maxi(1, int(round(amount))), is_headshot, is_kill)
+
+
+func emit_dash_triggered() -> void:
+	dash_triggered.emit()
 
 
 func heal(amount: float) -> void:
@@ -544,7 +603,8 @@ func to_save_dict() -> Dictionary:
 		"music_vol": music_vol,
 		"voice_vol": voice_vol,
 		"show_fps": show_fps,
-		"aim_assist_enabled": aim_assist_enabled
+		"aim_assist_enabled": aim_assist_enabled,
+		"best_combo": best_combo
 	}
 
 
@@ -642,6 +702,7 @@ func load_game() -> void:
 	voice_vol = clampf(float(d.get("voice_vol", voice_vol)), 0.0, 1.0)
 	show_fps = bool(d.get("show_fps", show_fps))
 	aim_assist_enabled = bool(d.get("aim_assist_enabled", aim_assist_enabled))
+	best_combo = maxi(0, int(d.get("best_combo", best_combo)))
 
 
 func reset_new_game() -> void:
@@ -653,9 +714,12 @@ func reset_new_game() -> void:
 	thirst = 100.0
 	noise_level = 0.0
 	day = 1
-	time_of_day = 16.5
+	time_of_day = 16.8
 	kills = 0
 	headshots = 0
+	combo_count = 0
+	combo_timer = 0.0
+	best_combo = 0
 	quest_index = 0
 	quest_items_collected.clear()
 	game_completed = false
@@ -689,4 +753,5 @@ func reset_new_game() -> void:
 	side_mission = {}
 	inventory_changed.emit()
 	stats_changed.emit()
+	combo_changed.emit(0, 0.0)
 	weapon_changed.emit(current_weapon)

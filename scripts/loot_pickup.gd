@@ -247,10 +247,10 @@ func _get_color() -> Color:
 		"ammo_556": return Color(0.72, 0.86, 0.36)
 		"throwable": return Color(0.95, 0.52, 0.22)
 		"weapon_smg", "weapon_revolver", "weapon_sniper": return Color(0.35, 0.92, 1.0)
-		"quest_item": return Color(1.0, 0.86, 0.2)
-		"dropped_bag": return Color(1.0, 0.32, 0.85)
-		"supply_crate": return Color(0.28, 0.95, 0.95)
-		_: return Color(0.85, 0.85, 0.9)
+		"quest_item": return Color(1.0, 0.78, 0.36)
+		"dropped_bag": return Color(1.0, 0.38, 0.74)
+		"supply_crate": return Color(0.32, 0.88, 1.0)
+		_: return Color(0.88, 0.84, 0.92)
 
 
 func _on_body_entered(body: Node3D) -> void:

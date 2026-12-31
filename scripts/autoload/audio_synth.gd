@@ -1,8 +1,10 @@
 extends Node
-## Launch-ready procedural audio engine for Dead Grid v0.3.0.
-## Zero external assets: 22050 Hz mono 16-bit WAV synthesis with layered gunfire,
-## diegetic zombie telegraphs, surface foley, adaptive tension pulse, distant urban
-## ambience, AudioServer bus routing, dialogue ducking, and priority voice stealing.
+## Launch-ready procedural audio engine for Dead Grid v0.4.0 (Style 4: Anime Sunset Tokyo).
+## Zero external assets: 22050 Hz mono 16-bit WAV synthesis with bright presence gunshots,
+## anime action cues (dash_whoosh, slash_arc, combo_ding, crit_burst), diegetic zombie
+## telegraphs, warm dusk breeze + higurashi cicadas, dual-mood 135 BPM anime synth-rock
+## soundtrack (wistful sunset arpeggio <-> driving action bass/drums), 5 AudioServer buses,
+## -9 dB dialogue ducking, and priority voice stealing.
 
 const SAMPLE_RATE := 22050
 const POOL_SIZE := 16
@@ -17,12 +19,21 @@ const DUCK_DEPTH_DB := -9.0
 const DUCK_ATTACK_SEC := 0.18
 const DUCK_RELEASE_SEC := 0.35
 
+# 135 BPM exact integer sample length at 22050 Hz:
+# 1 bar (4 beats) = 22050 * 16 / 9 = 39200 samples; 2 bars = 78400 samples (3.5556s)
+const ANIME_LOOP_SAMPLES := 78400
+const ANIME_LOOP_DUR := 3.5555556
+
 const SFX_PRIORITY := {
 	"headshot_dink": 3,
+	"crit_burst": 3,
 	"kill_chime": 3,
-	"armor_ricochet": 3,
+	"combo_ding": 3,
+	"dash_whoosh": 3,
+	"slash_arc": 3,
 	"explosion": 3,
 	"brute_slam": 3,
+	"armor_ricochet": 3,
 	"hurt": 3,
 	"quest": 3,
 	"ui_upgrade": 3,
@@ -64,14 +75,15 @@ const SFX_COOLDOWN_MS := {
 	"brute_roar": 260,
 	"shell_clink": 45,
 	"armor_ricochet": 30,
-	"hit": 24
+	"hit": 24,
+	"combo_ding": 40
 }
 
 const SFX_VOL_JITTER_DB := {
 	"pistol": 0.6,
 	"revolver": 0.6,
 	"smg": 0.55,
-	"shotgun": 0.6,
+	"shotgun": 0.55,
 	"rifle": 0.6,
 	"sniper": 0.5,
 	"silenced": 0.45,
@@ -94,12 +106,14 @@ var _pool_prio: Array[int] = []
 var _pool_started_ms: Array[int] = []
 var _last_play_ms: Dictionary = {}
 
-# Continuous ambience, vehicle, heartbeat, and adaptive music players
+# Continuous ambience, vehicle, heartbeat, and beat-locked dual-mood anime music players
 var _rain_player: AudioStreamPlayer
 var _wind_player: AudioStreamPlayer
+var _cicada_player: AudioStreamPlayer
 var _siren_player: AudioStreamPlayer
 var _engine_player: AudioStreamPlayer
 var _heartbeat_player: AudioStreamPlayer
+var _sunset_arp_player: AudioStreamPlayer
 var _tension_bass_player: AudioStreamPlayer
 var _tension_pad_player: AudioStreamPlayer
 
@@ -144,7 +158,7 @@ var _rng := RandomNumberGenerator.new()
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	_rng.randomize()
-	_siren_timer = _rng.randf_range(42.0, 78.0)
+	_siren_timer = _rng.randf_range(50.0, 96.0)
 
 	ensure_buses()
 	_sync_volumes_from_game_state()
@@ -162,7 +176,11 @@ func _exit_tree() -> void:
 		if is_instance_valid(p):
 			p.stop()
 			p.stream = null
-	for lp in [_rain_player, _wind_player, _siren_player, _engine_player, _heartbeat_player, _tension_bass_player, _tension_pad_player]:
+	for lp in [
+		_rain_player, _wind_player, _cicada_player, _siren_player,
+		_engine_player, _heartbeat_player, _sunset_arp_player,
+		_tension_bass_player, _tension_pad_player
+	]:
 		if is_instance_valid(lp):
 			lp.stream = null
 	_streams.clear()
@@ -201,7 +219,7 @@ func _process(delta: float) -> void:
 			if _external_tension_timer <= 0.0:
 				_external_tension = -1.0
 
-		# Periodic low-cost threat check (4 Hz)
+		# Periodic low-cost threat & MissionManager pacing check (4 Hz)
 		_threat_poll_timer -= dt
 		if _threat_poll_timer <= 0.0:
 			_threat_poll_timer = 0.25
@@ -214,12 +232,12 @@ func _process(delta: float) -> void:
 		if not in_title:
 			_siren_timer -= dt
 			if _siren_timer <= 0.0:
-				_siren_timer = _rng.randf_range(48.0, 92.0)
+				_siren_timer = _rng.randf_range(52.0, 96.0)
 				_trigger_distant_siren()
 	else:
-		_tension_target = 0.08
+		_tension_target = 0.06
 
-	var blend_speed: float = 1.25 if _tension_target > _tension_current else 0.42
+	var blend_speed: float = 1.45 if _tension_target > _tension_current else 0.45
 	_tension_current = lerpf(_tension_current, _tension_target, clampf(dt * blend_speed, 0.0, 1.0))
 	_update_ambient_and_music_mix(paused, in_title)
 
@@ -319,7 +337,7 @@ func set_rain_intensity(intensity: float) -> void:
 		if _rain_player.playing:
 			_rain_player.stop()
 		return
-	_rain_player.volume_db = lerpf(-34.0, -13.0, _rain_intensity)
+	_rain_player.volume_db = lerpf(-34.0, -13.5, _rain_intensity)
 	if not _rain_player.playing:
 		_rain_player.play()
 
@@ -334,7 +352,7 @@ func set_engine_active(active: bool, speed_ratio: float = 0.0) -> void:
 			_engine_player.stop()
 		return
 	_engine_player.pitch_scale = lerpf(0.78, 1.82, _engine_speed)
-	_engine_player.volume_db = lerpf(-19.5, -10.0, _engine_speed)
+	_engine_player.volume_db = lerpf(-19.5, -10.5, _engine_speed)
 	if not _engine_player.playing:
 		_engine_player.play()
 
@@ -420,7 +438,6 @@ func _apply_bus_volumes() -> void:
 
 func _apply_ducked_buses() -> void:
 	var audio_on: bool = _is_audio_enabled()
-	# Ambience follows SFX slider (slightly tamed) and ducks cleanly under dialogue
 	var amb_lin: float = clampf(_sfx_vol * 0.88, 0.0, 1.0)
 	_set_bus_linear(_bus_ambience, amb_lin, not audio_on, _duck_db)
 	_set_bus_linear(_bus_music, _music_vol, not audio_on, _duck_db)
@@ -476,6 +493,10 @@ func _connect_external_signals() -> void:
 			var cb_win := Callable(self, "_on_game_won")
 			if not GameState.is_connected("game_won", cb_win):
 				GameState.connect("game_won", cb_win)
+		if GameState.has_signal("dash_triggered"):
+			var cb_dash := Callable(self, "_on_dash_triggered")
+			if not GameState.is_connected("dash_triggered", cb_dash):
+				GameState.connect("dash_triggered", cb_dash)
 
 	var vd: Node = get_node_or_null("/root/VoiceDialogue")
 	if is_instance_valid(vd):
@@ -505,6 +526,10 @@ func _on_damage_taken(amount: float, _source_pos: Vector3) -> void:
 	_combat_heat = minf(1.0, _combat_heat + clampf(amount * 0.015, 0.12, 0.35))
 
 
+func _on_dash_triggered() -> void:
+	_combat_heat = minf(1.0, _combat_heat + 0.06)
+
+
 func _on_player_died(_dropped_pos: Vector3) -> void:
 	_combat_heat = 0.0
 	set_engine_active(false)
@@ -531,7 +556,7 @@ func _is_in_title() -> bool:
 	return false
 
 
-# --- Adaptive Ambience & Tension Helpers ---
+# --- Adaptive Ambience & Dual-Mood Anime Music Helpers ---
 
 func _poll_threat_context() -> void:
 	var tree: SceneTree = get_tree()
@@ -552,7 +577,7 @@ func _poll_threat_context() -> void:
 	for z_node in zombies:
 		var z := z_node as Node3D
 		if is_instance_valid(z) and z.visible:
-			if z.global_position.distance_squared_to(ppos) <= 484.0: # 22m radius
+			if z.global_position.distance_squared_to(ppos) <= 484.0:
 				count += 1
 	_nearby_zombies = count
 
@@ -572,7 +597,7 @@ func _poll_threat_context() -> void:
 
 func _compute_tension_target(in_title: bool) -> float:
 	if in_title:
-		return 0.20
+		return 0.14
 
 	var t: float = 0.08
 	var is_night: bool = is_instance_valid(GameState) and GameState.is_night()
@@ -585,18 +610,18 @@ func _compute_tension_target(in_title: bool) -> float:
 	if hp_r < 0.45:
 		t += lerpf(0.32, 0.0, hp_r / 0.45)
 
-	t += clampf(float(_nearby_zombies) * 0.075, 0.0, 0.38)
-	t += _combat_heat * 0.45
+	t += clampf(float(_nearby_zombies) * 0.08, 0.0, 0.40)
+	t += _combat_heat * 0.48
 
 	if _holdout_active:
-		t = maxf(t, 0.88)
+		t = maxf(t, 0.92)
 	elif _pacing_state == "peak":
-		t = maxf(t, 0.68)
+		t = maxf(t, 0.72)
 	elif _pacing_state == "relax" and _combat_heat < 0.25:
-		t *= 0.55
+		t *= 0.48
 
 	if _in_safehouse_calm and not is_night and not _holdout_active:
-		t *= 0.42
+		t *= 0.38
 
 	if _external_tension >= 0.0:
 		t = maxf(t, _external_tension)
@@ -609,9 +634,13 @@ func _spike_combat_heat_for_sfx(sfx_name: String) -> void:
 		"explosion":
 			_combat_heat = minf(1.0, _combat_heat + 0.28)
 		"brute_slam", "brute_roar":
-			_combat_heat = minf(1.0, _combat_heat + 0.20)
+			_combat_heat = minf(1.0, _combat_heat + 0.22)
 		"runner_shriek":
-			_combat_heat = minf(1.0, _combat_heat + 0.14)
+			_combat_heat = minf(1.0, _combat_heat + 0.15)
+		"crit_burst", "combo_ding":
+			_combat_heat = minf(1.0, _combat_heat + 0.09)
+		"dash_whoosh", "slash_arc":
+			_combat_heat = minf(1.0, _combat_heat + 0.07)
 		"pistol", "revolver", "smg", "shotgun", "rifle", "sniper":
 			_combat_heat = minf(1.0, _combat_heat + 0.075)
 		"silenced":
@@ -620,37 +649,85 @@ func _spike_combat_heat_for_sfx(sfx_name: String) -> void:
 			_combat_heat = minf(1.0, _combat_heat + 0.18)
 
 
+func _cicada_time_factor() -> float:
+	if not is_instance_valid(GameState):
+		return 0.85
+	var h: float = fposmod(float(GameState.time_of_day), 24.0)
+	var factor: float = 0.0
+	if h >= 15.0 and h <= 19.2:
+		# Classic golden-hour Japanese evening higurashi peak around 16.5-18.0h
+		factor = sin(PI * clampf((h - 15.0) / 4.2, 0.0, 1.0))
+	elif h > 6.5 and h < 15.0:
+		factor = 0.35
+	elif h > 19.2 and h < 20.3:
+		factor = lerpf(0.25, 0.0, (h - 19.2) / 1.1)
+	# Fade smoothly out in rain/storms
+	var rain_fade: float = clampf(1.0 - _rain_intensity * 1.9, 0.0, 1.0)
+	return clampf(factor * rain_fade, 0.0, 1.0)
+
+
 func _update_ambient_and_music_mix(paused: bool, in_title: bool) -> void:
+	# Warm sunset breeze
 	if is_instance_valid(_wind_player):
-		var wind_db: float = -21.5 if not _rain_player.playing else lerpf(-21.5, -27.5, _rain_intensity)
+		var wind_db: float = -22.5 if not _rain_player.playing else lerpf(-22.5, -28.0, _rain_intensity)
 		if paused:
 			wind_db -= 6.0
 		_wind_player.volume_db = wind_db
 		if not _wind_player.playing:
 			_wind_player.play()
 
-	if is_instance_valid(_tension_bass_player):
-		var bass_norm: float = clampf((_tension_current - 0.12) / 0.88, 0.0, 1.0)
-		var bass_db: float = lerpf(-38.0, -10.5, bass_norm)
-		if paused:
-			bass_db -= 10.0
-		elif in_title:
-			bass_db = minf(bass_db, -20.0)
-		_tension_bass_player.volume_db = bass_db
-		_tension_bass_player.pitch_scale = lerpf(0.96, 1.04, _tension_current)
-		if not _tension_bass_player.playing:
-			_tension_bass_player.play()
+	# Nostalgic Japanese evening cicada shimmer (clear dusk/day only)
+	if is_instance_valid(_cicada_player):
+		var cic: float = _cicada_time_factor()
+		if cic <= 0.03:
+			if _cicada_player.playing:
+				_cicada_player.stop()
+		else:
+			var cic_db: float = lerpf(-38.0, -21.5, cic)
+			if paused:
+				cic_db -= 6.5
+			elif _tension_current > 0.55:
+				cic_db -= lerpf(0.0, 8.0, (_tension_current - 0.55) / 0.45)
+			_cicada_player.volume_db = cic_db
+			if not _cicada_player.playing:
+				_cicada_player.play()
 
-	if is_instance_valid(_tension_pad_player):
-		var pad_norm: float = clampf((_tension_current - 0.26) / 0.74, 0.0, 1.0)
-		var pad_db: float = lerpf(-44.0, -14.5, pad_norm)
+	# Dual-mood beat-locked 135 BPM anime soundtrack (always stays phase-aligned)
+	var music_missing: bool = false
+	for mp in [_sunset_arp_player, _tension_bass_player, _tension_pad_player]:
+		if is_instance_valid(mp) and not mp.playing:
+			music_missing = true
+	if music_missing:
+		_start_music_locked()
+
+	# Layer 1: Warm wistful sunset arpeggio (leads in Title/Calm/Relax, steps back slightly in Peak)
+	if is_instance_valid(_sunset_arp_player):
+		var arp_db: float = lerpf(-13.5, -21.5, clampf(_tension_current, 0.0, 1.0))
 		if paused:
-			pad_db -= 10.0
+			arp_db -= 8.0
 		elif in_title:
-			pad_db = minf(pad_db, -21.0)
-		_tension_pad_player.volume_db = pad_db
-		if not _tension_pad_player.playing:
-			_tension_pad_player.play()
+			arp_db = -14.5
+		_sunset_arp_player.volume_db = arp_db
+
+	# Layer 2: Driving 135 BPM anime rock-synth bassline (rises smoothly above tension 0.16)
+	if is_instance_valid(_tension_bass_player):
+		var bass_norm: float = clampf((_tension_current - 0.16) / 0.84, 0.0, 1.0)
+		var bass_db: float = lerpf(-48.0, -9.5, bass_norm)
+		if paused:
+			bass_db -= 14.0
+		elif in_title:
+			bass_db = minf(bass_db, -36.0)
+		_tension_bass_player.volume_db = bass_db
+
+	# Layer 3: Crisp synthesized kick/snare/hi-hat battle pulse (kicks in above tension 0.34)
+	if is_instance_valid(_tension_pad_player):
+		var drum_norm: float = clampf((_tension_current - 0.34) / 0.66, 0.0, 1.0)
+		var drum_db: float = lerpf(-52.0, -11.0, drum_norm)
+		if paused:
+			drum_db -= 16.0
+		elif in_title:
+			drum_db = minf(drum_db, -44.0)
+		_tension_pad_player.volume_db = drum_db
 
 
 func _trigger_distant_siren() -> void:
@@ -658,8 +735,8 @@ func _trigger_distant_siren() -> void:
 		return
 	if not _is_audio_enabled():
 		return
-	_siren_player.pitch_scale = _rng.randf_range(0.86, 1.08)
-	_siren_player.volume_db = _rng.randf_range(-24.0, -17.5)
+	_siren_player.pitch_scale = _rng.randf_range(0.88, 1.08)
+	_siren_player.volume_db = _rng.randf_range(-26.0, -19.0)
 	_siren_player.play()
 
 
@@ -668,27 +745,32 @@ func _start_ambient_beds() -> void:
 		return
 	if is_instance_valid(_wind_player) and not _wind_player.playing:
 		_wind_player.play()
+	if is_instance_valid(_cicada_player) and not _cicada_player.playing and _cicada_time_factor() > 0.05:
+		_cicada_player.play()
+	_start_music_locked()
+
+
+func _start_music_locked() -> void:
+	if not _is_audio_enabled():
+		return
+	if is_instance_valid(_sunset_arp_player) and not _sunset_arp_player.playing:
+		_sunset_arp_player.play(0.0)
+	var pos: float = _sunset_arp_player.get_playback_position() if is_instance_valid(_sunset_arp_player) and _sunset_arp_player.playing else 0.0
+	pos = clampf(pos, 0.0, ANIME_LOOP_DUR - 0.01)
 	if is_instance_valid(_tension_bass_player) and not _tension_bass_player.playing:
-		_tension_bass_player.play()
+		_tension_bass_player.play(pos)
 	if is_instance_valid(_tension_pad_player) and not _tension_pad_player.playing:
-		_tension_pad_player.play()
+		_tension_pad_player.play(pos)
 
 
 func _stop_dynamic_loops() -> void:
-	if is_instance_valid(_rain_player) and _rain_player.playing:
-		_rain_player.stop()
-	if is_instance_valid(_wind_player) and _wind_player.playing:
-		_wind_player.stop()
-	if is_instance_valid(_siren_player) and _siren_player.playing:
-		_siren_player.stop()
-	if is_instance_valid(_engine_player) and _engine_player.playing:
-		_engine_player.stop()
-	if is_instance_valid(_heartbeat_player) and _heartbeat_player.playing:
-		_heartbeat_player.stop()
-	if is_instance_valid(_tension_bass_player) and _tension_bass_player.playing:
-		_tension_bass_player.stop()
-	if is_instance_valid(_tension_pad_player) and _tension_pad_player.playing:
-		_tension_pad_player.stop()
+	for lp in [
+		_rain_player, _wind_player, _cicada_player, _siren_player,
+		_engine_player, _heartbeat_player, _sunset_arp_player,
+		_tension_bass_player, _tension_pad_player
+	]:
+		if is_instance_valid(lp) and lp.playing:
+			lp.stop()
 
 
 # --- Voice Pool Management ---
@@ -704,12 +786,10 @@ func _build_voice_pool() -> void:
 
 
 func _acquire_voice_slot(incoming_prio: int, now_ms: int) -> int:
-	# First pass: free slot
 	for i in range(_pool.size()):
 		if not _pool[i].playing:
 			return i
 
-	# Second pass: steal lowest-priority active voice (strictly <= incoming_prio), preferring oldest
 	var steal_idx: int = -1
 	var worst_prio: int = incoming_prio + 1
 	var oldest_age: int = -1
@@ -741,7 +821,7 @@ func _pick_stream(sfx_name: String) -> AudioStreamWAV:
 # --- Library & Loop Player Construction ---
 
 func _build_sfx_library() -> void:
-	# Layered 3-stage weapons (transient snap + resonant body + street/canyon tail + action foley)
+	# Layered 3-stage weapons with brightened 2.5-4 kHz presence snap & clean soft-clip headroom
 	var pistol_a: AudioStreamWAV = _make_pistol_shot(0.22, 188.0, 1.0)
 	var pistol_b: AudioStreamWAV = _make_pistol_shot(0.21, 178.0, 0.96)
 	_streams["pistol"] = pistol_a
@@ -763,6 +843,12 @@ func _build_sfx_library() -> void:
 
 	_streams["sniper"] = _make_sniper_shot(0.68)
 	_streams["silenced"] = _make_silenced_shot(0.12)
+
+	# New Style 4 anime action cues
+	_streams["dash_whoosh"] = _make_dash_whoosh(0.25)
+	_streams["slash_arc"] = _make_slash_arc(0.26)
+	_streams["combo_ding"] = _make_combo_ding(0.34)
+	_streams["crit_burst"] = _make_crit_burst(0.28)
 
 	# Mechanical gun foley & combat feedback
 	_streams["reload"] = _make_reload_3stage(0.82)
@@ -823,15 +909,22 @@ func _build_loop_players() -> void:
 	_wind_player = AudioStreamPlayer.new()
 	_wind_player.name = "WindAmbiencePlayer"
 	_wind_player.bus = _bus_ambience
-	_wind_player.stream = _make_wind_drone_loop(3.0)
-	_wind_player.volume_db = -22.0
+	_wind_player.stream = _make_sunset_breeze_loop(3.0)
+	_wind_player.volume_db = -22.5
 	add_child(_wind_player)
+
+	_cicada_player = AudioStreamPlayer.new()
+	_cicada_player.name = "SunsetCicadaPlayer"
+	_cicada_player.bus = _bus_ambience
+	_cicada_player.stream = _make_cicada_loop(3.0)
+	_cicada_player.volume_db = -24.0
+	add_child(_cicada_player)
 
 	_siren_player = AudioStreamPlayer.new()
 	_siren_player.name = "DistantSirenPlayer"
 	_siren_player.bus = _bus_ambience
 	_siren_player.stream = _make_distant_siren(2.8)
-	_siren_player.volume_db = -21.0
+	_siren_player.volume_db = -22.0
 	add_child(_siren_player)
 
 	_engine_player = AudioStreamPlayer.new()
@@ -848,18 +941,25 @@ func _build_loop_players() -> void:
 	_heartbeat_player.volume_db = -14.0
 	add_child(_heartbeat_player)
 
+	_sunset_arp_player = AudioStreamPlayer.new()
+	_sunset_arp_player.name = "SunsetArpPlayer"
+	_sunset_arp_player.bus = _bus_music
+	_sunset_arp_player.stream = _make_sunset_arp_loop()
+	_sunset_arp_player.volume_db = -15.0
+	add_child(_sunset_arp_player)
+
 	_tension_bass_player = AudioStreamPlayer.new()
 	_tension_bass_player.name = "TensionBassPlayer"
 	_tension_bass_player.bus = _bus_music
-	_tension_bass_player.stream = _make_tension_bass_loop(2.0)
-	_tension_bass_player.volume_db = -32.0
+	_tension_bass_player.stream = _make_anime_rock_bass_loop()
+	_tension_bass_player.volume_db = -44.0
 	add_child(_tension_bass_player)
 
 	_tension_pad_player = AudioStreamPlayer.new()
 	_tension_pad_player.name = "TensionPadPlayer"
 	_tension_pad_player.bus = _bus_music
-	_tension_pad_player.stream = _make_tension_pad_loop(2.0)
-	_tension_pad_player.volume_db = -40.0
+	_tension_pad_player.stream = _make_anime_drum_pulse_loop()
+	_tension_pad_player.volume_db = -48.0
 	add_child(_tension_pad_player)
 
 
@@ -912,7 +1012,7 @@ func _add_slap_echo(buf: PackedFloat32Array, delay_s: float, gain: float, lp_alp
 		buf[i] = _soft_clip(buf[i] + lp * gain)
 
 
-# --- Layered Weapon Synthesis (Transient + Body + Tail + Mechanical Foley) ---
+# --- Layered Weapon Synthesis (Bright 2.5-4 kHz Presence Snap + Clean Headroom) ---
 
 func _make_pistol_shot(dur: float, body_freq: float, tone: float) -> AudioStreamWAV:
 	var n: int = int(SAMPLE_RATE * dur)
@@ -923,21 +1023,19 @@ func _make_pistol_shot(dur: float, body_freq: float, tone: float) -> AudioStream
 	for i in range(n):
 		var t: float = float(i) / float(SAMPLE_RATE)
 		var noise: float = _rng.randf_range(-1.0, 1.0)
-		lp_hp = lerpf(lp_hp, noise, 0.32)
+		lp_hp = lerpf(lp_hp, noise, 0.36)
 		var hp_crack: float = noise - lp_hp
-		lp_body = lerpf(lp_body, noise, 0.24)
-		# Layer 1: sharp upper-mid transient snap (0..18ms)
-		var snap: float = hp_crack * 0.92 * exp(-t * 95.0)
-		# Layer 2: punchy 9mm barrel body (15..85ms)
+		lp_body = lerpf(lp_body, noise, 0.25)
+		var snap: float = hp_crack * 1.02 * exp(-t * 92.0)
+		var presence: float = sin(TAU * 3150.0 * t) * 0.22 * exp(-t * 115.0)
 		var freq: float = body_freq * exp(-t * 14.0) + 64.0
-		var body: float = (sin(TAU * freq * t) * 0.62 + lp_body * 0.85) * exp(-t * 24.0)
-		# Layer 3: quick slide clack at 68ms
+		var body: float = (sin(TAU * freq * t) * 0.58 + lp_body * 0.80) * exp(-t * 24.0)
 		var slide: float = 0.0
 		if t > 0.068:
 			var ts: float = t - 0.068
-			slide = (sin(TAU * 1950.0 * ts) * 0.22 + hp_crack * 0.28) * exp(-ts * 75.0)
-		buf[i] = _soft_clip((snap + body + slide) * 0.78 * tone)
-	_add_slap_echo(buf, 0.062, 0.19, 0.26)
+			slide = (sin(TAU * 1980.0 * ts) * 0.22 + hp_crack * 0.28) * exp(-ts * 75.0)
+		buf[i] = _soft_clip((snap + presence + body + slide) * 0.72 * tone)
+	_add_slap_echo(buf, 0.062, 0.18, 0.26)
 	return _wrap_pcm(buf)
 
 
@@ -951,15 +1049,16 @@ func _make_revolver_shot(dur: float) -> AudioStreamWAV:
 		var t: float = float(i) / float(SAMPLE_RATE)
 		var noise: float = _rng.randf_range(-1.0, 1.0)
 		lp = lerpf(lp, noise, 0.20)
-		lp_hp = lerpf(lp_hp, noise, 0.28)
-		var crack: float = (noise - lp_hp) * 1.15 * exp(-t * 58.0)
+		lp_hp = lerpf(lp_hp, noise, 0.32)
+		var crack: float = (noise - lp_hp) * 1.20 * exp(-t * 56.0)
+		var presence: float = sin(TAU * 2820.0 * t) * 0.26 * exp(-t * 78.0)
 		var sub_f: float = 108.0 * exp(-t * 9.0) + 42.0
-		var sub: float = (sin(TAU * sub_f * t) * 0.88 + sin(TAU * sub_f * 2.0 * t) * 0.24) * exp(-t * 10.5)
-		var roar: float = lp * 1.12 * exp(-t * 8.2)
-		var cylinder_ring: float = sin(TAU * 1420.0 * t) * 0.11 * exp(-t * 22.0)
-		buf[i] = _soft_clip((crack + sub + roar + cylinder_ring) * 0.86)
-	_add_slap_echo(buf, 0.088, 0.30, 0.22)
-	_add_slap_echo(buf, 0.175, 0.17, 0.16)
+		var sub: float = (sin(TAU * sub_f * t) * 0.84 + sin(TAU * sub_f * 2.0 * t) * 0.22) * exp(-t * 10.5)
+		var roar: float = lp * 1.04 * exp(-t * 8.4)
+		var cylinder_ring: float = sin(TAU * 1440.0 * t) * 0.11 * exp(-t * 22.0)
+		buf[i] = _soft_clip((crack + presence + sub + roar + cylinder_ring) * 0.78)
+	_add_slap_echo(buf, 0.088, 0.27, 0.22)
+	_add_slap_echo(buf, 0.175, 0.15, 0.16)
 	return _wrap_pcm(buf)
 
 
@@ -972,16 +1071,17 @@ func _make_smg_shot(dur: float, body_freq: float) -> AudioStreamWAV:
 	for i in range(n):
 		var t: float = float(i) / float(SAMPLE_RATE)
 		var noise: float = _rng.randf_range(-1.0, 1.0)
-		lp = lerpf(lp, noise, 0.36)
-		lp_hp = lerpf(lp_hp, noise, 0.40)
-		var snap: float = (noise - lp_hp) * 0.82 * exp(-t * 118.0)
-		var pop: float = sin(TAU * (body_freq * exp(-t * 18.0) + 80.0) * t) * 0.50 * exp(-t * 34.0)
-		var blast: float = lp * 0.72 * exp(-t * 36.0)
+		lp = lerpf(lp, noise, 0.38)
+		lp_hp = lerpf(lp_hp, noise, 0.44)
+		var snap: float = (noise - lp_hp) * 0.90 * exp(-t * 116.0)
+		var presence: float = sin(TAU * 3550.0 * t) * 0.18 * exp(-t * 135.0)
+		var pop: float = sin(TAU * (body_freq * exp(-t * 18.0) + 80.0) * t) * 0.46 * exp(-t * 34.0)
+		var blast: float = lp * 0.66 * exp(-t * 36.0)
 		var bolt: float = 0.0
 		if t > 0.036:
 			var tb: float = t - 0.036
-			bolt = (sin(TAU * 1680.0 * tb) * 0.20 + noise * 0.18) * exp(-tb * 95.0)
-		buf[i] = _soft_clip((snap + pop + blast + bolt) * 0.72)
+			bolt = (sin(TAU * 1720.0 * tb) * 0.19 + noise * 0.17) * exp(-tb * 95.0)
+		buf[i] = _soft_clip((snap + presence + pop + blast + bolt) * 0.68)
 	return _wrap_pcm(buf)
 
 
@@ -995,21 +1095,21 @@ func _make_shotgun_shot(dur: float) -> AudioStreamWAV:
 		var t: float = float(i) / float(SAMPLE_RATE)
 		var noise: float = _rng.randf_range(-1.0, 1.0)
 		lp_sub = lerpf(lp_sub, noise, 0.14)
-		lp_mid = lerpf(lp_mid, noise, 0.34)
-		var blast_crack: float = noise * 1.15 * exp(-t * 34.0)
+		lp_mid = lerpf(lp_mid, noise, 0.36)
+		var blast_crack: float = noise * 1.12 * exp(-t * 34.0)
+		var presence: float = sin(TAU * 2650.0 * t) * 0.20 * exp(-t * 62.0)
 		var boom_f: float = 96.0 * exp(-t * 8.5) + 34.0
-		var boom: float = sin(TAU * boom_f * t) * 0.92 * exp(-t * 9.5)
-		var chest: float = (lp_sub * 1.25 + lp_mid * 0.55) * exp(-t * 7.8)
-		# Chunk-chunk pump action foley after blast decays
+		var boom: float = sin(TAU * boom_f * t) * 0.86 * exp(-t * 9.5)
+		var chest: float = (lp_sub * 1.12 + lp_mid * 0.50) * exp(-t * 7.8)
 		var pump: float = 0.0
 		if t > 0.29 and t < 0.37:
 			var tp1: float = t - 0.29
-			pump += (sin(TAU * 620.0 * tp1) * 0.28 + lp_mid * 0.36) * exp(-tp1 * 48.0)
+			pump += (sin(TAU * 620.0 * tp1) * 0.26 + lp_mid * 0.34) * exp(-tp1 * 48.0)
 		elif t > 0.405 and t < 0.51:
 			var tp2: float = t - 0.405
-			pump += (sin(TAU * 880.0 * tp2) * 0.32 + lp_mid * 0.40) * exp(-tp2 * 52.0)
-		buf[i] = _soft_clip((blast_crack + boom + chest) * 0.88 + pump * 0.65)
-	_add_slap_echo(buf, 0.095, 0.26, 0.18)
+			pump += (sin(TAU * 880.0 * tp2) * 0.30 + lp_mid * 0.38) * exp(-tp2 * 52.0)
+		buf[i] = _soft_clip((blast_crack + presence + boom + chest) * 0.74 + pump * 0.62)
+	_add_slap_echo(buf, 0.095, 0.22, 0.18)
 	return _wrap_pcm(buf)
 
 
@@ -1023,18 +1123,18 @@ func _make_rifle_shot(dur: float, body_freq: float) -> AudioStreamWAV:
 		var t: float = float(i) / float(SAMPLE_RATE)
 		var noise: float = _rng.randf_range(-1.0, 1.0)
 		lp = lerpf(lp, noise, 0.22)
-		lp_hp = lerpf(lp_hp, noise, 0.30)
-		var whip: float = (noise - lp_hp) * 1.12 * exp(-t * 68.0)
+		lp_hp = lerpf(lp_hp, noise, 0.34)
+		var whip: float = (noise - lp_hp) * 1.18 * exp(-t * 66.0)
+		var presence: float = sin(TAU * 3100.0 * t) * 0.24 * exp(-t * 92.0)
 		var body_f: float = body_freq * exp(-t * 11.5) + 56.0
-		var body: float = (sin(TAU * body_f * t) * 0.72 + lp * 0.92) * exp(-t * 16.5)
-		# Subtle M4 buffer spring zing + bolt cycle
+		var body: float = (sin(TAU * body_f * t) * 0.66 + lp * 0.86) * exp(-t * 16.5)
 		var spring: float = sin(TAU * 1180.0 * t) * 0.06 * exp(-t * 18.0)
 		var bolt: float = 0.0
 		if t > 0.058:
 			var tb: float = t - 0.058
-			bolt = (sin(TAU * 2100.0 * tb) * 0.16 + noise * 0.16) * exp(-tb * 84.0)
-		buf[i] = _soft_clip((whip + body + spring + bolt) * 0.82)
-	_add_slap_echo(buf, 0.078, 0.23, 0.22)
+			bolt = (sin(TAU * 2120.0 * tb) * 0.16 + noise * 0.15) * exp(-tb * 84.0)
+		buf[i] = _soft_clip((whip + presence + body + spring + bolt) * 0.74)
+	_add_slap_echo(buf, 0.078, 0.21, 0.22)
 	return _wrap_pcm(buf)
 
 
@@ -1048,20 +1148,20 @@ func _make_sniper_shot(dur: float) -> AudioStreamWAV:
 		var t: float = float(i) / float(SAMPLE_RATE)
 		var noise: float = _rng.randf_range(-1.0, 1.0)
 		lp = lerpf(lp, noise, 0.13)
-		lp_hp = lerpf(lp_hp, noise, 0.26)
-		var whip: float = (noise - lp_hp) * 1.25 * exp(-t * 48.0)
+		lp_hp = lerpf(lp_hp, noise, 0.30)
+		var whip: float = (noise - lp_hp) * 1.25 * exp(-t * 46.0)
+		var presence: float = sin(TAU * 2950.0 * t) * 0.28 * exp(-t * 68.0)
 		var punch_f: float = 118.0 * exp(-t * 8.0) + 38.0
-		var punch: float = sin(TAU * punch_f * t) * 0.92 * exp(-t * 9.0)
-		var canyon: float = lp * 1.05 * exp(-t * 4.0) * clampf(t * 22.0, 0.0, 1.0)
-		# Subtle precision bolt lock metallic ping in tail
+		var punch: float = sin(TAU * punch_f * t) * 0.86 * exp(-t * 9.0)
+		var canyon: float = lp * 0.96 * exp(-t * 4.2) * clampf(t * 22.0, 0.0, 1.0)
 		var bolt_ping: float = 0.0
 		if t > 0.44:
 			var tb: float = t - 0.44
 			bolt_ping = (sin(TAU * 1820.0 * tb) * 0.18 + sin(TAU * 2960.0 * tb) * 0.10) * exp(-tb * 42.0)
-		buf[i] = _soft_clip((whip + punch + canyon) * 0.90 + bolt_ping)
-	_add_slap_echo(buf, 0.115, 0.30, 0.18)
-	_add_slap_echo(buf, 0.225, 0.20, 0.14)
-	_add_slap_echo(buf, 0.340, 0.12, 0.12)
+		buf[i] = _soft_clip((whip + presence + punch + canyon) * 0.78 + bolt_ping)
+	_add_slap_echo(buf, 0.115, 0.26, 0.18)
+	_add_slap_echo(buf, 0.225, 0.17, 0.14)
+	_add_slap_echo(buf, 0.340, 0.10, 0.12)
 	return _wrap_pcm(buf)
 
 
@@ -1074,15 +1174,102 @@ func _make_silenced_shot(dur: float) -> AudioStreamWAV:
 	for i in range(n):
 		var t: float = float(i) / float(SAMPLE_RATE)
 		var noise: float = _rng.randf_range(-1.0, 1.0)
-		lp_hi = lerpf(lp_hi, noise, 0.50)
+		lp_hi = lerpf(lp_hi, noise, 0.52)
 		lp_lo = lerpf(lp_lo, noise, 0.14)
-		var gas_bp: float = (lp_hi - lp_lo) * 0.92 * exp(-t * 38.0)
-		var thwip: float = sin(TAU * (330.0 * exp(-t * 28.0) + 120.0) * t) * 0.40 * exp(-t * 48.0)
+		var gas_bp: float = (lp_hi - lp_lo) * 0.94 * exp(-t * 38.0)
+		var thwip: float = sin(TAU * (340.0 * exp(-t * 28.0) + 120.0) * t) * 0.40 * exp(-t * 48.0)
 		var action_clack: float = 0.0
 		if t > 0.032:
 			var ta: float = t - 0.032
-			action_clack = (sin(TAU * 1760.0 * ta) * 0.28 + (noise - lp_lo) * 0.18) * exp(-ta * 88.0)
+			action_clack = (sin(TAU * 1820.0 * ta) * 0.28 + (noise - lp_lo) * 0.18) * exp(-ta * 88.0)
 		buf[i] = _soft_clip((gas_bp + thwip + action_clack) * 0.62)
+	return _wrap_pcm(buf)
+
+
+# --- Style 4 Anime Action SFX Synthesis ---
+
+func _make_dash_whoosh(dur: float) -> AudioStreamWAV:
+	var n: int = int(SAMPLE_RATE * dur)
+	var buf := PackedFloat32Array()
+	buf.resize(n)
+	var lp_hi: float = 0.0
+	var lp_lo: float = 0.0
+	var phase: float = 0.0
+	for i in range(n):
+		var t: float = float(i) / float(SAMPLE_RATE)
+		var prog: float = clampf(t / dur, 0.0, 1.0)
+		var env: float = clampf(prog * 18.0, 0.0, 1.0) * pow(1.0 - prog, 1.35)
+		var noise: float = _rng.randf_range(-1.0, 1.0)
+		var cut_hi: float = lerpf(0.62, 0.18, prog)
+		var cut_lo: float = lerpf(0.20, 0.04, prog)
+		lp_hi = lerpf(lp_hi, noise, cut_hi)
+		lp_lo = lerpf(lp_lo, noise, cut_lo)
+		var zip_air: float = (lp_hi - lp_lo) * 1.45 * env
+		var f: float = lerpf(1180.0, 220.0, prog * prog)
+		phase += TAU * f / float(SAMPLE_RATE)
+		var anime_zip: float = sin(phase) * 0.22 * exp(-t * 16.0)
+		var kick: float = sin(TAU * (150.0 * exp(-t * 22.0) + 55.0) * t) * 0.45 * exp(-t * 24.0)
+		buf[i] = _soft_clip((zip_air + anime_zip + kick) * 0.78)
+	return _wrap_pcm(buf)
+
+
+func _make_slash_arc(dur: float) -> AudioStreamWAV:
+	var n: int = int(SAMPLE_RATE * dur)
+	var buf := PackedFloat32Array()
+	buf.resize(n)
+	var lp_hi: float = 0.0
+	var lp_lo: float = 0.0
+	var phase: float = 0.0
+	for i in range(n):
+		var t: float = float(i) / float(SAMPLE_RATE)
+		var prog: float = clampf(t / dur, 0.0, 1.0)
+		var env: float = sin(PI * clampf(prog * 1.12, 0.0, 1.0)) * (1.0 - prog * 0.35)
+		var noise: float = _rng.randf_range(-1.0, 1.0)
+		lp_hi = lerpf(lp_hi, noise, lerpf(0.72, 0.22, prog))
+		lp_lo = lerpf(lp_lo, noise, 0.08)
+		var wind_cut: float = (lp_hi - lp_lo) * 1.38 * env
+		var steel_f: float = lerpf(3600.0, 1480.0, prog)
+		phase += TAU * steel_f / float(SAMPLE_RATE)
+		var gleam: float = (sin(phase) * 0.28 + sin(phase * 1.5) * 0.14) * exp(-t * 13.0)
+		var snap: float = noise * 0.45 * exp(-t * 72.0)
+		buf[i] = _soft_clip((wind_cut + gleam + snap) * 0.76)
+	return _wrap_pcm(buf)
+
+
+func _make_combo_ding(dur: float) -> AudioStreamWAV:
+	var n: int = int(SAMPLE_RATE * dur)
+	var buf := PackedFloat32Array()
+	buf.resize(n)
+	for i in range(n):
+		var t: float = float(i) / float(SAMPLE_RATE)
+		var env: float = clampf(t * 220.0, 0.0, 1.0) * exp(-t * 10.5)
+		# Radiant bright anime bell triad (E5 + B5 + F#6 shimmer — fits E minor / G major!)
+		var c1: float = sin(TAU * 659.25 * t) * 0.46
+		var c2: float = sin(TAU * 987.77 * t) * 0.30
+		var c3: float = sin(TAU * 1479.98 * t) * 0.18 * exp(-t * 14.0)
+		var glint: float = sin(TAU * 1975.53 * t) * 0.12 * exp(-t * 22.0)
+		buf[i] = _soft_clip((c1 + c2 + c3 + glint) * env * 0.68)
+	return _wrap_pcm(buf)
+
+
+func _make_crit_burst(dur: float) -> AudioStreamWAV:
+	var n: int = int(SAMPLE_RATE * dur)
+	var buf := PackedFloat32Array()
+	buf.resize(n)
+	var lp: float = 0.0
+	for i in range(n):
+		var t: float = float(i) / float(SAMPLE_RATE)
+		var noise: float = _rng.randf_range(-1.0, 1.0)
+		lp = lerpf(lp, noise, 0.32)
+		var crack: float = noise * 0.85 * exp(-t * 68.0)
+		var pop: float = sin(TAU * (215.0 * exp(-t * 24.0) + 88.0) * t) * 0.56 * exp(-t * 28.0)
+		var crystal_env: float = exp(-t * 16.0)
+		var crystal: float = (
+			sin(TAU * 2489.0 * t) * 0.42 +
+			sin(TAU * 3729.0 * t) * 0.28 +
+			sin(TAU * 4978.0 * t) * 0.16 * exp(-t * 26.0)
+		) * crystal_env
+		buf[i] = _soft_clip((crack + pop + crystal + lp * 0.35 * exp(-t * 22.0)) * 0.78)
 	return _wrap_pcm(buf)
 
 
@@ -1098,20 +1285,17 @@ func _make_reload_3stage(dur: float) -> AudioStreamWAV:
 		var noise: float = _rng.randf_range(-1.0, 1.0)
 		lp = lerpf(lp, noise, 0.30)
 		var s: float = 0.0
-		# Stage 1: Mag-out release click + hollow slide (0.02..0.16s)
 		if t >= 0.02 and t < 0.16:
 			var t1: float = t - 0.02
 			s += (sin(TAU * 820.0 * t1) * 0.42 + (noise - lp) * 0.35) * exp(-t1 * 48.0)
 			if t1 > 0.045:
 				s += lp * 0.24 * exp(-(t1 - 0.045) * 24.0)
-		# Stage 2: Mag-in firm insertion thud + latch snap (0.34..0.49s)
 		if t >= 0.34 and t < 0.49:
 			var t2: float = t - 0.34
 			s += (sin(TAU * 235.0 * exp(-t2 * 16.0) * t2) * 0.56 + lp * 0.36) * exp(-t2 * 30.0)
 			if t2 > 0.032:
 				var tl: float = t2 - 0.032
 				s += (sin(TAU * 1380.0 * tl) * 0.42 + (noise - lp) * 0.26) * exp(-tl * 65.0)
-		# Stage 3: Bolt / slide rack-and-snap forward (0.60..0.79s)
 		if t >= 0.60:
 			var t3: float = t - 0.60
 			s += (sin(TAU * 1050.0 * t3) * 0.32 + (noise - lp) * 0.38) * exp(-t3 * 44.0)
@@ -1151,7 +1335,7 @@ func _make_shell_clink(dur: float) -> AudioStreamWAV:
 				var tk: float = t - taps[k]
 				var pk: float = pitches[k]
 				s += (sin(TAU * pk * tk) * 0.70 + sin(TAU * pk * 1.46 * tk) * 0.35) * gains[k] * exp(-tk * (56.0 + float(k) * 14.0))
-		buf[i] = _soft_clip(s * 0.90)
+		buf[i] = _soft_clip(s * 0.88)
 	return _wrap_pcm(buf)
 
 
@@ -1162,8 +1346,8 @@ func _make_headshot_dink(dur: float) -> AudioStreamWAV:
 	for i in range(n):
 		var t: float = float(i) / float(SAMPLE_RATE)
 		var env: float = exp(-t * 24.0)
-		var ping1: float = sin(TAU * 2220.0 * t) * 0.52
-		var ping2: float = sin(TAU * 3340.0 * t) * 0.32
+		var ping1: float = sin(TAU * 2240.0 * t) * 0.52
+		var ping2: float = sin(TAU * 3360.0 * t) * 0.32
 		var skull_pop: float = sin(TAU * (195.0 * exp(-t * 28.0) + 95.0) * t) * 0.42 * exp(-t * 36.0)
 		var crack: float = _rng.randf_range(-1.0, 1.0) * 0.38 * exp(-t * 82.0)
 		buf[i] = _soft_clip((ping1 + ping2) * env + skull_pop + crack * 0.55)
@@ -1176,12 +1360,13 @@ func _make_kill_chime(dur: float) -> AudioStreamWAV:
 	buf.resize(n)
 	for i in range(n):
 		var t: float = float(i) / float(SAMPLE_RATE)
-		var note1: float = (sin(TAU * 587.3 * t) * 0.55 + sin(TAU * 1174.6 * t) * 0.16) * exp(-t * 16.0)
+		# Crisp E5 -> B5 fifth matching our anime sunset soundtrack key
+		var note1: float = (sin(TAU * 659.25 * t) * 0.52 + sin(TAU * 1318.5 * t) * 0.16) * exp(-t * 16.0)
 		var note2: float = 0.0
-		if t >= 0.065:
-			var t2: float = t - 0.065
-			note2 = (sin(TAU * 880.0 * t2) * 0.60 + sin(TAU * 1760.0 * t2) * 0.18) * exp(-t2 * 11.5)
-		buf[i] = _soft_clip((note1 + note2) * 0.52)
+		if t >= 0.062:
+			var t2: float = t - 0.062
+			note2 = (sin(TAU * 987.77 * t2) * 0.56 + sin(TAU * 1975.5 * t2) * 0.18) * exp(-t2 * 11.5)
+		buf[i] = _soft_clip((note1 + note2) * 0.50)
 	return _wrap_pcm(buf)
 
 
@@ -1213,8 +1398,7 @@ func _make_melee_whoosh(dur: float) -> AudioStreamWAV:
 		var prog: float = clampf(t / dur, 0.0, 1.0)
 		var env: float = sin(PI * prog)
 		var noise: float = _rng.randf_range(-1.0, 1.0)
-		var alpha_hi: float = lerpf(0.08, 0.30, env)
-		lp_hi = lerpf(lp_hi, noise, alpha_hi)
+		lp_hi = lerpf(lp_hi, noise, lerpf(0.08, 0.30, env))
 		lp_lo = lerpf(lp_lo, noise, 0.03)
 		buf[i] = _soft_clip((lp_hi - lp_lo) * env * 1.25)
 	return _wrap_pcm(buf)
@@ -1228,11 +1412,11 @@ func _make_melee_crunch(dur: float) -> AudioStreamWAV:
 	for i in range(n):
 		var t: float = float(i) / float(SAMPLE_RATE)
 		var noise: float = _rng.randf_range(-1.0, 1.0)
-		lp = lerpf(lp, noise, 0.32)
-		var thump: float = sin(TAU * (112.0 * exp(-t * 16.0) + 46.0) * t) * 0.80 * exp(-t * 18.0)
-		var crunch: float = lp * 0.92 * exp(-t * 24.0)
+		lp = lerpf(lp, noise, 0.34)
+		var thump: float = sin(TAU * (112.0 * exp(-t * 16.0) + 46.0) * t) * 0.76 * exp(-t * 18.0)
+		var crunch: float = lp * 0.88 * exp(-t * 24.0)
 		var snap: float = noise * 0.45 * exp(-t * 68.0)
-		buf[i] = _soft_clip((thump + crunch + snap) * 0.82)
+		buf[i] = _soft_clip((thump + crunch + snap) * 0.76)
 	return _wrap_pcm(buf)
 
 
@@ -1312,7 +1496,7 @@ func _make_brute_roar(dur: float) -> AudioStreamWAV:
 		var grit: float = _rng.randf_range(-1.0, 1.0)
 		lp = lerpf(lp, grit, 0.18)
 		var breath: float = (lp * 0.72 + grit * 0.16) * (0.55 + 0.45 * sin(phase * 0.5))
-		buf[i] = _soft_clip((bellow + breath) * env * 0.80)
+		buf[i] = _soft_clip((bellow + breath) * env * 0.78)
 	_add_slap_echo(buf, 0.11, 0.24, 0.16)
 	return _wrap_pcm(buf)
 
@@ -1329,10 +1513,10 @@ func _make_brute_slam(dur: float) -> AudioStreamWAV:
 		lp_sub = lerpf(lp_sub, noise, 0.09)
 		lp_mid = lerpf(lp_mid, noise, 0.34)
 		var sub_f: float = 92.0 * exp(-t * 6.8) + 25.0
-		var sub: float = sin(TAU * sub_f * t) * 1.05 * exp(-t * 6.5)
-		var crack: float = noise * 0.75 * exp(-t * 28.0)
-		var gravel: float = (lp_sub * 1.15 + lp_mid * 0.55) * exp(-t * 7.2)
-		buf[i] = _soft_clip((sub + crack + gravel) * 0.88)
+		var sub: float = sin(TAU * sub_f * t) * 0.96 * exp(-t * 6.5)
+		var crack: float = noise * 0.72 * exp(-t * 28.0)
+		var gravel: float = (lp_sub * 1.05 + lp_mid * 0.50) * exp(-t * 7.2)
+		buf[i] = _soft_clip((sub + crack + gravel) * 0.78)
 	_add_slap_echo(buf, 0.095, 0.22, 0.16)
 	return _wrap_pcm(buf)
 
@@ -1352,7 +1536,7 @@ func _make_crawler_hiss(dur: float) -> AudioStreamWAV:
 		lp_lo = lerpf(lp_lo, noise, 0.28)
 		var sibilant: float = (lp_hi - lp_lo) * (0.78 + 0.22 * sin(TAU * 18.0 * t))
 		var wet_rasp: float = sin(TAU * (155.0 + 45.0 * prog) * t) * 0.14
-		buf[i] = _soft_clip((sibilant * 1.15 + wet_rasp) * env * 0.78)
+		buf[i] = _soft_clip((sibilant * 1.15 + wet_rasp) * env * 0.76)
 	return _wrap_pcm(buf)
 
 
@@ -1369,13 +1553,13 @@ func _make_explosion(dur: float) -> AudioStreamWAV:
 		var w: float = _rng.randf_range(-1.0, 1.0)
 		lp1 = lerpf(lp1, w, 0.15)
 		lp2 = lerpf(lp2, lp1, 0.22)
-		var shock: float = w * 1.18 * exp(-t * 32.0)
+		var shock: float = w * 1.10 * exp(-t * 32.0)
 		var sub_f: float = 72.0 * exp(-t * 3.8) + 24.0
-		var sub: float = sin(TAU * sub_f * t) * 0.92 * exp(-t * 4.2)
-		var fireball: float = lp2 * 1.85 * exp(-t * 3.6) * clampf(t * 28.0, 0.0, 1.0)
-		var debris: float = (w - lp1) * 0.28 * exp(-t * 5.8) if _rng.randf() < 0.18 else 0.0
-		buf[i] = _soft_clip((shock + sub + fireball + debris) * 0.92)
-	_add_slap_echo(buf, 0.14, 0.24, 0.14)
+		var sub: float = sin(TAU * sub_f * t) * 0.86 * exp(-t * 4.2)
+		var fireball: float = lp2 * 1.65 * exp(-t * 3.6) * clampf(t * 28.0, 0.0, 1.0)
+		var debris: float = (w - lp1) * 0.26 * exp(-t * 5.8) if _rng.randf() < 0.18 else 0.0
+		buf[i] = _soft_clip((shock + sub + fireball + debris) * 0.80)
+	_add_slap_echo(buf, 0.14, 0.22, 0.14)
 	return _wrap_pcm(buf)
 
 
@@ -1391,17 +1575,14 @@ func _make_molotov_burn(dur: float) -> AudioStreamWAV:
 		var w: float = _rng.randf_range(-1.0, 1.0)
 		lp = lerpf(lp, w, 0.22)
 		lp_hp = lerpf(lp_hp, w, 0.45)
-		# Crisp glass burst at ignition
 		var shatter: float = 0.0
 		if t < 0.09:
 			shatter = (sin(TAU * 3150.0 * t) * 0.28 + sin(TAU * 4720.0 * t) * 0.20 + (w - lp_hp) * 0.72) * exp(-t * 46.0)
-		# Fuel whoosh ignite
 		var ignite: float = lp * 1.12 * clampf(t * 14.0, 0.0, 1.0) * exp(-t * 2.2)
-		# Crackle bed
 		var crackle: float = 0.0
 		if t > 0.06 and _rng.randf() < 0.045:
 			crackle = (w - lp_hp) * 0.65 * (1.0 - prog)
-		buf[i] = _soft_clip((shatter + ignite + crackle) * 0.80)
+		buf[i] = _soft_clip((shatter + ignite + crackle) * 0.78)
 	return _wrap_pcm(buf)
 
 
@@ -1469,11 +1650,11 @@ func _make_pickup_chime(dur: float) -> AudioStreamWAV:
 	for i in range(n):
 		var t: float = float(i) / float(SAMPLE_RATE)
 		var zip: float = _rng.randf_range(-1.0, 1.0) * 0.18 * exp(-t * 58.0)
-		var n1: float = (sin(TAU * 523.3 * t) * 0.55 + sin(TAU * 1046.5 * t) * 0.20) * exp(-t * 14.0)
+		var n1: float = (sin(TAU * 659.25 * t) * 0.50 + sin(TAU * 1318.5 * t) * 0.18) * exp(-t * 14.0)
 		var n2: float = 0.0
-		if t >= 0.075:
-			var t2: float = t - 0.075
-			n2 = (sin(TAU * 784.0 * t2) * 0.58 + sin(TAU * 1568.0 * t2) * 0.18) * exp(-t2 * 11.0)
+		if t >= 0.072:
+			var t2: float = t - 0.072
+			n2 = (sin(TAU * 987.77 * t2) * 0.54 + sin(TAU * 1975.5 * t2) * 0.16) * exp(-t2 * 11.0)
 		buf[i] = _soft_clip((zip + n1 + n2) * 0.50)
 	return _wrap_pcm(buf)
 
@@ -1482,7 +1663,8 @@ func _make_quest_chord(dur: float) -> AudioStreamWAV:
 	var n: int = int(SAMPLE_RATE * dur)
 	var buf := PackedFloat32Array()
 	buf.resize(n)
-	var freqs: Array[float] = [293.7, 440.0, 587.3, 698.5] # D4 A4 D5 F5 minor resolve
+	# Bright anime E5-G#? No, Em9 uplifting twilight chord: E4 B4 D5 F#5
+	var freqs: Array[float] = [329.63, 493.88, 587.33, 739.99]
 	var starts: Array[float] = [0.0, 0.07, 0.14, 0.22]
 	for i in range(n):
 		var t: float = float(i) / float(SAMPLE_RATE)
@@ -1492,7 +1674,7 @@ func _make_quest_chord(dur: float) -> AudioStreamWAV:
 				var tk: float = t - starts[k]
 				var env: float = clampf(tk * 45.0, 0.0, 1.0) * exp(-tk * 3.8)
 				s += (sin(TAU * freqs[k] * tk) * 0.34 + sin(TAU * freqs[k] * 2.0 * tk) * 0.10) * env
-		buf[i] = _soft_clip(s * 0.56)
+		buf[i] = _soft_clip(s * 0.54)
 	return _wrap_pcm(buf)
 
 
@@ -1505,9 +1687,9 @@ func _make_hurt(dur: float) -> AudioStreamWAV:
 		var t: float = float(i) / float(SAMPLE_RATE)
 		var w: float = _rng.randf_range(-1.0, 1.0)
 		lp = lerpf(lp, w, 0.18)
-		var punch: float = sin(TAU * (110.0 * exp(-t * 14.0) + 44.0) * t) * 0.85 * exp(-t * 14.0)
-		var gasp: float = lp * 0.65 * exp(-t * 16.0)
-		buf[i] = _soft_clip((punch + gasp) * 0.82)
+		var punch: float = sin(TAU * (110.0 * exp(-t * 14.0) + 44.0) * t) * 0.82 * exp(-t * 14.0)
+		var gasp: float = lp * 0.62 * exp(-t * 16.0)
+		buf[i] = _soft_clip((punch + gasp) * 0.78)
 	return _wrap_pcm(buf)
 
 
@@ -1517,8 +1699,8 @@ func _make_ui_click(dur: float) -> AudioStreamWAV:
 	buf.resize(n)
 	for i in range(n):
 		var t: float = float(i) / float(SAMPLE_RATE)
-		var tick: float = sin(TAU * 1360.0 * t) * 0.42 + sin(TAU * 2720.0 * t) * 0.14
-		buf[i] = _soft_clip(tick * exp(-t * 110.0) * 0.62)
+		var tick: float = sin(TAU * 1420.0 * t) * 0.42 + sin(TAU * 2840.0 * t) * 0.14
+		buf[i] = _soft_clip(tick * exp(-t * 110.0) * 0.60)
 	return _wrap_pcm(buf)
 
 
@@ -1529,17 +1711,15 @@ func _make_ui_upgrade(dur: float) -> AudioStreamWAV:
 	for i in range(n):
 		var t: float = float(i) / float(SAMPLE_RATE)
 		var s: float = 0.0
-		# Double metallic ratchet click
 		if t < 0.05:
 			s += (sin(TAU * 1480.0 * t) * 0.35 + _rng.randf_range(-0.35, 0.35)) * exp(-t * 88.0)
 		elif t >= 0.075 and t < 0.14:
 			var tr: float = t - 0.075
 			s += (sin(TAU * 1840.0 * tr) * 0.42 + _rng.randf_range(-0.3, 0.3)) * exp(-tr * 82.0)
-		# Warm rising confirm chord
 		if t >= 0.14:
 			var tc: float = t - 0.14
 			var env: float = clampf(tc * 50.0, 0.0, 1.0) * exp(-tc * 9.0)
-			s += (sin(TAU * 587.3 * tc) * 0.36 + sin(TAU * 880.0 * tc) * 0.30 + sin(TAU * 1174.6 * tc) * 0.16) * env
+			s += (sin(TAU * 659.25 * tc) * 0.34 + sin(TAU * 987.77 * tc) * 0.28 + sin(TAU * 1318.5 * tc) * 0.18) * env
 		buf[i] = _soft_clip(s * 0.72)
 	return _wrap_pcm(buf)
 
@@ -1580,7 +1760,7 @@ func _make_footstep_gravel(dur: float, grit_density: float) -> AudioStreamWAV:
 	return _wrap_pcm(buf)
 
 
-# --- Seamless Ambient, Vehicle, Heartbeat & Adaptive Music Loops ---
+# --- Seamless Sunset Tokyo Ambience, Vehicle & Heartbeat Loops ---
 
 func _make_rain_loop(dur: float) -> AudioStreamWAV:
 	var loop_len: int = int(SAMPLE_RATE * dur)
@@ -1594,7 +1774,6 @@ func _make_rain_loop(dur: float) -> AudioStreamWAV:
 		var w: float = _rng.randf_range(-1.0, 1.0)
 		lp1 = lerpf(lp1, w, 0.18)
 		lp2 = lerpf(lp2, lp1, 0.36)
-		# Wet surface droplet taps (decaying over ~4ms instead of single-sample clicks)
 		if i > fade_len and i < loop_len - fade_len and _rng.randf() < 0.0018:
 			drop_env = _rng.randf_range(0.18, 0.36)
 		drop_env *= 0.94
@@ -1603,20 +1782,50 @@ func _make_rain_loop(dur: float) -> AudioStreamWAV:
 	return _wrap_pcm(_crossfade_loop(raw, loop_len, fade_len), true)
 
 
-func _make_wind_drone_loop(dur: float) -> AudioStreamWAV:
+func _make_sunset_breeze_loop(dur: float) -> AudioStreamWAV:
+	var loop_len: int = int(SAMPLE_RATE * dur)
+	var fade_len: int = int(SAMPLE_RATE * 0.18)
+	var raw := PackedFloat32Array()
+	raw.resize(loop_len + fade_len)
+	var lp_hi: float = 0.0
+	var lp_lo: float = 0.0
+	for i in range(raw.size()):
+		var t: float = float(i) / float(SAMPLE_RATE)
+		var w: float = _rng.randf_range(-1.0, 1.0)
+		var sway: float = 0.5 + 0.5 * sin(TAU * (1.0 / dur) * t)
+		# Warm airy rooftop breeze brushing sakura leaves (no bleak horror bass rumble!)
+		lp_hi = lerpf(lp_hi, w, lerpf(0.08, 0.15, sway))
+		lp_lo = lerpf(lp_lo, w, 0.018)
+		var breeze: float = (lp_hi - lp_lo) * (0.62 + 0.38 * sway)
+		raw[i] = _soft_clip(breeze * 0.58)
+	return _wrap_pcm(_crossfade_loop(raw, loop_len, fade_len), true)
+
+
+func _make_cicada_loop(dur: float) -> AudioStreamWAV:
+	# Tasteful Japanese evening cicada shimmer ("higurashi" kana-kana rhythmic twilight choir)
 	var loop_len: int = int(SAMPLE_RATE * dur)
 	var fade_len: int = int(SAMPLE_RATE * 0.15)
 	var raw := PackedFloat32Array()
 	raw.resize(loop_len + fade_len)
-	var lp: float = 0.0
+	var lp_hi: float = 0.0
+	var lp_lo: float = 0.0
 	for i in range(raw.size()):
 		var t: float = float(i) / float(SAMPLE_RATE)
 		var w: float = _rng.randf_range(-1.0, 1.0)
-		var cutoff: float = 0.045 + 0.025 * sin(TAU * (1.0 / dur) * t)
-		lp = lerpf(lp, w, cutoff)
-		# Integer-cycle eerie minor drone bed (36 Hz = 108 cycles, 54 Hz = 162 cycles in 3.0s)
-		var drone: float = (sin(TAU * 36.0 * t) * 0.16 + sin(TAU * 54.0 * t) * 0.09) * (0.72 + 0.28 * sin(TAU * (1.0 / dur) * t))
-		raw[i] = _soft_clip(lp * 0.65 + drone)
+		# Two overlapping gentle rhythmic calls inside the 3.0s loop
+		var call_a: float = clampf(sin(PI * clampf((t - 0.15) / 1.15, 0.0, 1.0)), 0.0, 1.0) if (t > 0.15 and t < 1.30) else 0.0
+		var call_b: float = clampf(sin(PI * clampf((t - 1.55) / 1.15, 0.0, 1.0)), 0.0, 1.0) if (t > 1.55 and t < 2.70) else 0.0
+		var pulse_a: float = pow(0.5 + 0.5 * sin(TAU * 9.5 * t), 2.2) * call_a
+		var pulse_b: float = pow(0.5 + 0.5 * sin(TAU * 11.0 * t + 0.8), 2.4) * call_b * 0.65
+		var env: float = clampf(pulse_a + pulse_b, 0.0, 1.0)
+		# Soft crystalline insect harmonic (3.6kHz / 4.3kHz) + light airy buzz
+		var tone: float = sin(TAU * 3620.0 * t) * 0.42 + sin(TAU * 4280.0 * t) * 0.24
+		lp_hi = lerpf(lp_hi, w, 0.68)
+		lp_lo = lerpf(lp_lo, w, 0.42)
+		var buzz: float = (lp_hi - lp_lo) * 0.34
+		# Distant soft wash bed
+		var wash: float = sin(TAU * 3950.0 * t) * 0.05 * (0.65 + 0.35 * sin(TAU * (1.0 / dur) * t))
+		raw[i] = _soft_clip((tone + buzz) * env * 0.24 + wash)
 	return _wrap_pcm(_crossfade_loop(raw, loop_len, fade_len), true)
 
 
@@ -1647,7 +1856,6 @@ func _make_engine_loop(dur: float) -> AudioStreamWAV:
 	var lp: float = 0.0
 	for i in range(n):
 		var t: float = float(i) / float(SAMPLE_RATE)
-		# Exact integer cycles over 0.5s: 42->21, 84->42, 126->63, 14->7
 		var chug: float = sin(TAU * 42.0 * t) * 0.45 + sin(TAU * 84.0 * t) * 0.24 + sin(TAU * 126.0 * t) * 0.10
 		var mod: float = 0.74 + 0.26 * sin(TAU * 14.0 * t)
 		lp = lerpf(lp, _rng.randf_range(-1.0, 1.0), 0.18)
@@ -1669,46 +1877,135 @@ func _make_heartbeat_loop(dur: float) -> AudioStreamWAV:
 	return _wrap_pcm(buf, true)
 
 
-func _make_tension_bass_loop(dur: float) -> AudioStreamWAV:
-	var n: int = int(SAMPLE_RATE * dur)
+# --- Beat-Locked 135 BPM Dual-Mood Anime Soundtrack (Em9 -> Cmaj7 -> Gmaj7 -> Dadd9) ---
+
+func _make_sunset_arp_loop() -> AudioStreamWAV:
+	# 2 bars at 135 BPM (78400 samples = 32/9s EXACT); 16 eighth-notes (4 per chord)
+	var n: int = ANIME_LOOP_SAMPLES
 	var buf := PackedFloat32Array()
 	buf.resize(n)
-	# 120 BPM over 2.0s = 8 exact eighth-notes (0.25s each), integer-cycle frequencies for click-free wrap
-	var note_freqs: Array[float] = [36.5, 36.5, 36.5, 43.5, 36.5, 36.5, 39.0, 55.0]
-	var note_amps: Array[float] = [0.90, 0.42, 0.72, 0.56, 0.88, 0.45, 0.68, 0.52]
-	var phase: float = 0.0
-	var lp: float = 0.0
+	# Exact integer cycles over T = 32/9s: freq = m * 9 / 32
+	var step_m: Array[int] = [
+		# Em9 (E3 B3 F#4 G4)
+		586, 878, 1316, 1394,
+		# Cmaj7 (C4 G4 B4 E4)
+		930, 1394, 1756, 1172,
+		# Gmaj7 (G3 D4 F#4 B4)
+		697, 1044, 1316, 1756,
+		# Dadd9 (D3 A3 E4 F#4)
+		522, 782, 1172, 1316
+	]
+	var pad_roots_m: Array[int] = [293, 232, 348, 261] # E2 C2 G2 D2
+	var pad_fifths_m: Array[int] = [439, 348, 522, 391] # B2 G2 D3 A2
+	var step_len: float = ANIME_LOOP_DUR / 16.0
+	var chord_len: float = ANIME_LOOP_DUR / 4.0
+	var d_phase_unit: float = TAU / ANIME_LOOP_DUR
+	var sr_f: float = float(SAMPLE_RATE)
+	var arp_phase: float = 0.0
+	var prev_step: int = -1
 	for i in range(n):
-		var t: float = float(i) / float(SAMPLE_RATE)
-		var step: int = clampi(int(t / 0.25), 0, 7)
-		var lt: float = t - float(step) * 0.25
-		var f: float = note_freqs[step]
-		phase += TAU * f / float(SAMPLE_RATE)
-		var env: float = clampf(lt * 70.0, 0.0, 1.0) * exp(-lt * 10.5)
-		var analog: float = sin(phase) * 0.68 + sin(phase * 2.0) * 0.34 + sin(phase * 3.0) * 0.14
-		lp = lerpf(lp, analog * env, 0.24)
-		# Subtle dark kick pulse on beats 1 and 3 (0.0s, 1.0s)
-		var kick: float = 0.0
-		if step == 0 or step == 4:
-			kick = sin(TAU * (88.0 * exp(-lt * 18.0) + 36.0) * lt) * 0.46 * exp(-lt * 18.0)
-		buf[i] = _soft_clip((lp * note_amps[step] + kick) * 0.72)
+		var t: float = float(i) / sr_f
+		var step: int = clampi(int(t / step_len), 0, 15)
+		var chord: int = clampi(int(t / chord_len), 0, 3)
+		var lt: float = t - float(step) * step_len
+		var ct: float = t - float(chord) * chord_len
+		if step != prev_step:
+			prev_step = step
+			arp_phase = 0.0
+		var f_arp: float = float(step_m[step]) / ANIME_LOOP_DUR
+		arp_phase += TAU * f_arp / sr_f
+		# Warm nostalgic anime synth-bell pluck (subtle chorus harmonic)
+		var pluck_env: float = clampf(lt * 85.0, 0.0, 1.0) * exp(-lt * 6.8)
+		var bell: float = (sin(arp_phase) * 0.52 + sin(arp_phase * 2.0) * 0.14 * exp(-lt * 10.0) + sin(arp_phase * 3.0) * 0.05) * pluck_env
+		# Soft warm chord bed with gentle attack/release across each half-bar
+		var pad_env: float = sin(PI * clampf(ct / chord_len, 0.0, 1.0)) * 0.45 + 0.55
+		var pr: float = d_phase_unit * float(pad_roots_m[chord]) * t
+		var pf: float = d_phase_unit * float(pad_fifths_m[chord]) * t
+		var pad: float = (sin(pr) * 0.30 + sin(pf) * 0.20 + sin(pr * 2.0) * 0.08) * pad_env
+		buf[i] = _soft_clip((bell * 0.55 + pad * 0.48) * 0.72)
+	_add_slap_echo(buf, step_len * 1.5, 0.26, 0.28)
+	for i in range(60):
+		buf[i] *= float(i) / 60.0
+	for i in range(220):
+		buf[n - 1 - i] *= float(i) / 220.0
 	return _wrap_pcm(buf, true)
 
 
-func _make_tension_pad_loop(dur: float) -> AudioStreamWAV:
-	var n: int = int(SAMPLE_RATE * dur)
+func _make_anime_rock_bass_loop() -> AudioStreamWAV:
+	# Driving 135 BPM J-rock / anime action synth bassline locked to the same Em->C->G->D progression
+	var n: int = ANIME_LOOP_SAMPLES
 	var buf := PackedFloat32Array()
 	buf.resize(n)
-	# Exact integer cycles over 2.0s: D2(73->146), A2(110->220), F3(174.5->349), Ab3(207.5->415)
+	var step_m: Array[int] = [
+		# Em pumping octave bounce
+		146, 146, 293, 146,
+		# C pumping
+		116, 116, 232, 116,
+		# G pumping
+		174, 174, 348, 174,
+		# D pumping turnaround
+		131, 131, 261, 293
+	]
+	var step_len: float = ANIME_LOOP_DUR / 16.0
+	var sr_f: float = float(SAMPLE_RATE)
+	var phase: float = 0.0
+	var lp: float = 0.0
+	var prev_step: int = -1
 	for i in range(n):
-		var t: float = float(i) / float(SAMPLE_RATE)
-		var lfo: float = 0.68 + 0.32 * sin(TAU * 0.5 * t)
-		var shimmer: float = 0.78 + 0.22 * sin(TAU * 1.0 * t + 0.6)
-		var chord: float = (
-			sin(TAU * 73.0 * t) * 0.32 +
-			sin(TAU * 110.0 * t) * 0.24 +
-			sin(TAU * 174.5 * t) * 0.16 * shimmer +
-			sin(TAU * 207.5 * t) * 0.11 * (1.0 - shimmer * 0.5)
-		)
-		buf[i] = _soft_clip(chord * lfo * 0.62)
+		var t: float = float(i) / sr_f
+		var step: int = clampi(int(t / step_len), 0, 15)
+		var lt: float = t - float(step) * step_len
+		if step != prev_step:
+			prev_step = step
+			phase = 0.0
+		var f_bass: float = float(step_m[step]) / ANIME_LOOP_DUR
+		phase += TAU * f_bass / sr_f
+		var env: float = clampf(lt * 110.0, 0.0, 1.0) * exp(-lt * 8.2)
+		# Gritty anime synth-rock saw-blend (fundamental + 2nd + 3rd + faint 4th harmonic)
+		var raw_b: float = (
+			sin(phase) * 0.62 +
+			sin(phase * 2.0) * 0.34 +
+			sin(phase * 3.0) * 0.18 +
+			sin(phase * 4.0) * 0.08
+		) * env
+		lp = lerpf(lp, raw_b, lerpf(0.42, 0.18, clampf(lt / step_len, 0.0, 1.0)))
+		var accent: float = 1.0 if (step % 4 == 0 or step % 4 == 2) else 0.72
+		var tail_env: float = clampf(float(n - 1 - i) / 220.0, 0.0, 1.0)
+		buf[i] = _soft_clip(lp * accent * 0.88) * tail_env
+	return _wrap_pcm(buf, true)
+
+
+func _make_anime_drum_pulse_loop() -> AudioStreamWAV:
+	# Tight 135 BPM anime battle percussion (kick on 1/3 + syncopated pickup, snappy snare 2/4, driving hats)
+	var n: int = ANIME_LOOP_SAMPLES
+	var buf := PackedFloat32Array()
+	buf.resize(n)
+	var step_len: float = ANIME_LOOP_DUR / 16.0
+	var sr_f: float = float(SAMPLE_RATE)
+	var lp_hat: float = 0.0
+	var lp_snare: float = 0.0
+	for i in range(n):
+		var t: float = float(i) / sr_f
+		var step: int = clampi(int(t / step_len), 0, 15)
+		var lt: float = t - float(step) * step_len
+		var w: float = _rng.randf_range(-1.0, 1.0)
+		lp_hat = lerpf(lp_hat, w, 0.56)
+		lp_snare = lerpf(lp_snare, w, 0.28)
+		var s: float = 0.0
+		# Kick on steps 0, 4, 8, 11, 12 (classic J-rock anime OP bounce!)
+		if step == 0 or step == 4 or step == 8 or step == 11 or step == 12:
+			var kf: float = 128.0 * exp(-lt * 26.0) + 46.0
+			s += sin(TAU * kf * lt) * 0.76 * exp(-lt * 16.5)
+			s += w * 0.20 * exp(-lt * 95.0)
+		# Snappy anime rock snare/clap on beats 2 & 4 of both bars (2, 6, 10, 14) + fill on 15
+		if step == 2 or step == 6 or step == 10 or step == 14:
+			s += (lp_snare * 0.72 + (w - lp_snare) * 0.45) * exp(-lt * 22.0)
+			s += sin(TAU * 192.0 * lt) * 0.34 * exp(-lt * 32.0)
+		elif step == 15:
+			s += (lp_snare * 0.42 + (w - lp_snare) * 0.26) * exp(-lt * 28.0)
+		# Driving metallic hi-hat on every eighth note (louder on offbeats!)
+		var hat_amp: float = 0.32 if (step % 2 == 1) else 0.16
+		s += (w - lp_hat) * hat_amp * exp(-lt * 52.0)
+		var edge_env: float = clampf(float(i) / 44.0, 0.0, 1.0) * clampf(float(n - 1 - i) / 260.0, 0.0, 1.0)
+		buf[i] = _soft_clip(s * 0.72) * edge_env
 	return _wrap_pcm(buf, true)

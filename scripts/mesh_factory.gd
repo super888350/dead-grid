@@ -7,16 +7,43 @@ extends RefCounted
 const CEL_SHADER := preload("res://shaders/cel_toon.gdshader")
 const OUTLINE_SHADER := preload("res://shaders/ink_outline.gdshader")
 const WET_ROAD_SHADER := preload("res://shaders/wet_road.gdshader")
+const SAKURA_SHADER_PATH: String = "res://shaders/sakura_foliage.gdshader"
+
+const TEX_FACADE_A: String = "res://assets/textures/anime/facade_tokyo_a.png"
+const TEX_FACADE_B: String = "res://assets/textures/anime/facade_tokyo_b.png"
+const TEX_KONBINI: String = "res://assets/textures/anime/facade_konbini.png"
+const TEX_VENDING_RED: String = "res://assets/textures/anime/vending_red.png"
+const TEX_VENDING_BLUE: String = "res://assets/textures/anime/vending_blue.png"
+const TEX_SAKURA_BARK: String = "res://assets/textures/anime/sakura_bark.png"
+const TEX_SAKURA_CANOPY: String = "res://assets/textures/anime/sakura_canopy.png"
+const TEX_GRASS_TUFT: String = "res://assets/textures/anime/grass_tuft.png"
+const TEX_BILLBOARD_TOKYO: String = "res://assets/textures/anime/billboard_tokyo.png"
+const TEX_BUS_SIDE: String = "res://assets/textures/anime/bus_side.png"
 
 static var _outline_mat_cache: Dictionary = {}
 static var _flash_mat_cache: Dictionary = {}
 static var _facade_mat_cache: Dictionary = {}
+static var _tex_cache: Dictionary = {}
+static var _sakura_shader_cache: Shader = null
 static var _road_mat: ShaderMaterial = null
 static var outlines_enabled: bool = true
 
 # Shared low-poly particle mesh cache (avoids allocating new BoxMesh per puff)
 static var _particle_box_sm: BoxMesh = null
 static var _particle_box_md: BoxMesh = null
+
+
+static func _load_tex(path: String) -> Texture2D:
+	if _tex_cache.has(path):
+		return _tex_cache[path] as Texture2D
+	if ResourceLoader.exists(path):
+		var res: Resource = load(path)
+		if res is Texture2D:
+			var tex := res as Texture2D
+			_tex_cache[path] = tex
+			return tex
+	_tex_cache[path] = null
+	return null
 
 
 static func set_outlines_enabled(enabled: bool) -> void:
@@ -31,7 +58,8 @@ static func get_outline_material(thickness: float = 0.026) -> ShaderMaterial:
 	if not _outline_mat_cache.has(key):
 		var mat := ShaderMaterial.new()
 		mat.shader = OUTLINE_SHADER
-		mat.set_shader_parameter("outline_color", Color(0.05, 0.06, 0.09, 1.0))
+		# Dark plum-espresso anime ink (softer & richer than harsh pure black)
+		mat.set_shader_parameter("outline_color", Color(0.11, 0.08, 0.14, 1.0))
 		mat.set_shader_parameter("outline_thickness", key if outlines_enabled else 0.0)
 		_outline_mat_cache[key] = mat
 	return _outline_mat_cache[key] as ShaderMaterial
@@ -63,12 +91,12 @@ static func get_particle_box_mesh(large: bool = false) -> BoxMesh:
 
 static func make_cel_material(
 	color: Color,
-	roughness: float = 0.78,
+	roughness: float = 0.72,
 	emission: Color = Color.BLACK,
 	emission_energy: float = 0.0,
-	outline_thickness: float = 0.026,
-	rim_color: Color = Color(0.32, 0.44, 0.68),
-	rim_strength: float = 0.24,
+	outline_thickness: float = 0.024,
+	rim_color: Color = Color(1.0, 0.82, 0.7),
+	rim_strength: float = 0.26,
 	metallic: float = 0.0
 ) -> ShaderMaterial:
 	var mat := ShaderMaterial.new()
@@ -82,40 +110,93 @@ static func make_cel_material(
 	mat.set_shader_parameter("rim_color", rim_color)
 	mat.set_shader_parameter("rim_strength", rim_strength * 0.85)
 	if outline_thickness > 0.0:
-		# Subtle clean outline so low-poly forms read crisp without jagged box cracks
+		# Subtle clean outline so low-poly forms read hand-inked without jagged cracks
 		mat.next_pass = get_outline_material(minf(outline_thickness * 0.45, 0.013))
 	return mat
 
 
+static func make_textured_cel_material(
+	tex_path: String,
+	fallback_col: Color,
+	roughness: float = 0.72,
+	outline_thickness: float = 0.016,
+	uv_scale: Vector2 = Vector2.ONE,
+	emission: Color = Color.BLACK,
+	emission_energy: float = 0.0
+) -> ShaderMaterial:
+	var tex: Texture2D = _load_tex(tex_path)
+	var mat := make_cel_material(Color.WHITE if tex != null else fallback_col, roughness, emission, emission_energy, outline_thickness)
+	if tex != null:
+		mat.set_shader_parameter("albedo_tex", tex)
+		mat.set_shader_parameter("use_texture", 1.0)
+		mat.set_shader_parameter("uv_scale", uv_scale)
+	return mat
+
+
+static func make_sakura_foliage_material(use_cutout: bool = false, light_tint: bool = false) -> Material:
+	if _sakura_shader_cache == null and ResourceLoader.exists(SAKURA_SHADER_PATH):
+		var sr: Resource = load(SAKURA_SHADER_PATH)
+		if sr is Shader:
+			_sakura_shader_cache = sr as Shader
+	if _sakura_shader_cache != null:
+		var mat := ShaderMaterial.new()
+		mat.shader = _sakura_shader_cache
+		var tex: Texture2D = _load_tex(TEX_SAKURA_CANOPY) if use_cutout else null
+		mat.set_shader_parameter("use_texture", 1.0 if tex != null else 0.0)
+		if tex != null:
+			mat.set_shader_parameter("albedo_tex", tex)
+		mat.set_shader_parameter("alpha_scissor", 0.36)
+		mat.set_shader_parameter("color_tip", Color(0.99, 0.55, 0.72) if light_tint else Color(0.94, 0.46, 0.66))
+		mat.set_shader_parameter("color_base", Color(0.75, 0.27, 0.46) if light_tint else Color(0.68, 0.22, 0.42))
+		mat.set_shader_parameter("shadow_tint", Color(0.48, 0.28, 0.56))
+		mat.set_shader_parameter("sss_color", Color(0.96, 0.54, 0.64))
+		mat.set_shader_parameter("sss_strength", 0.18)
+		mat.set_shader_parameter("sway_strength", 0.14 if use_cutout else 0.08)
+		mat.set_shader_parameter("emission_energy", 0.08 if light_tint else 0.05)
+		return mat
+	return make_cel_material(Color(0.95, 0.52, 0.68) if light_tint else Color(0.84, 0.38, 0.56), 0.8, Color(0.85, 0.38, 0.56), 0.06, 0.0)
+
+
 static func make_facade_material(base_col: Color, lit_chance: float = 0.28, warm_tint: bool = true, seed_val: int = 1) -> StandardMaterial3D:
-	var key: String = "%d_%d_%d_%d_%d" % [int(base_col.r * 20.0), int(base_col.g * 20.0), int(base_col.b * 20.0), 1 if warm_tint else 0, seed_val % 4]
+	var key: String = "anime_%d_%d_%d_%d_%d" % [int(base_col.r * 20.0), int(base_col.g * 20.0), int(base_col.b * 20.0), 1 if warm_tint else 0, seed_val % 4]
 	if _facade_mat_cache.has(key):
 		return _facade_mat_cache[key] as StandardMaterial3D
 
+	# Prefer painterly Style 4 anime Tokyo facades when imported!
+	var tex_path: String = TEX_FACADE_A if warm_tint else TEX_FACADE_B
+	var anime_tex: Texture2D = _load_tex(tex_path)
+	if anime_tex != null:
+		var mat := StandardMaterial3D.new()
+		mat.albedo_texture = anime_tex
+		mat.albedo_color = Color(
+			clampf(0.84 + base_col.r * 0.28, 0.74, 1.08),
+			clampf(0.84 + base_col.g * 0.24, 0.74, 1.05),
+			clampf(0.86 + base_col.b * 0.24, 0.76, 1.06),
+			1.0
+		)
+		mat.roughness = 0.78
+		mat.metallic = 0.04
+		mat.uv1_triplanar = true
+		mat.uv1_world_triplanar = false
+		mat.uv1_scale = Vector3(0.085, 0.085, 0.085)
+		_facade_mat_cache[key] = mat
+		return mat
+
+	# Procedural fallback if texture missing
 	var w: int = 128
 	var h: int = 128
 	var img := Image.create(w, h, false, Image.FORMAT_RGBA8)
 	var em_img := Image.create(w, h, false, Image.FORMAT_RGBA8)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed_val * 9973 + 17
-
-	# Concrete/brick wall base with subtle weathering gradient & mortar seams
 	for y: int in range(h):
 		var vy: float = float(y) / float(h)
 		var grime: float = 0.78 + vy * 0.22
 		for x: int in range(w):
 			var n: float = rng.randf_range(-0.04, 0.04)
 			var panel: float = -0.05 if (y % 32 == 0 or x % 32 == 0) else 0.0
-			var c := Color(
-				clampf(base_col.r * grime + n + panel, 0.04, 1.0),
-				clampf(base_col.g * grime + n + panel, 0.04, 1.0),
-				clampf(base_col.b * grime + n + panel, 0.04, 1.0),
-				1.0
-			)
-			img.set_pixel(x, y, c)
+			img.set_pixel(x, y, Color(clampf(base_col.r * grime + n + panel, 0.04, 1.0), clampf(base_col.g * grime + n + panel, 0.04, 1.0), clampf(base_col.b * grime + n + panel, 0.04, 1.0), 1.0))
 			em_img.set_pixel(x, y, Color.BLACK)
-
-	# 4x4 grid of recessed 3D-looking framed windows with sills & dark/lit glass
 	var cols: int = 4
 	var rows: int = 4
 	var cell_w: int = w / cols
@@ -127,41 +208,25 @@ static func make_facade_material(base_col: Color, lit_chance: float = 0.28, warm
 			var wy0: int = ry * cell_h + 6
 			var wy1: int = (ry + 1) * cell_h - 6
 			var is_lit: bool = rng.randf() < lit_chance
-			var is_broken: bool = (not is_lit) and rng.randf() < 0.22
-			var win_col: Color
-			var em_col := Color.BLACK
-			if is_lit:
-				win_col = Color(0.95, 0.76, 0.42) if warm_tint else Color(0.55, 0.82, 0.96)
-				em_col = win_col * 0.65
-			elif is_broken:
-				win_col = Color(0.05, 0.05, 0.07)
-			else:
-				win_col = Color(0.11, 0.16, 0.23)
-
+			var win_col: Color = (Color(0.95, 0.76, 0.42) if warm_tint else Color(0.55, 0.82, 0.96)) if is_lit else Color(0.18, 0.22, 0.34)
+			var em_col: Color = win_col * 0.55 if is_lit else Color.BLACK
 			for yy: int in range(wy0 - 2, wy1 + 2):
 				for xx: int in range(wx0 - 2, wx1 + 2):
 					if xx < wx0 or xx >= wx1 or yy < wy0 or yy >= wy1:
-						var fc: Color = base_col.lightened(0.14) if yy >= wy1 else base_col.darkened(0.45)
-						img.set_pixel(clampi(xx, 0, w - 1), clampi(yy, 0, h - 1), fc)
+						img.set_pixel(clampi(xx, 0, w - 1), clampi(yy, 0, h - 1), base_col.darkened(0.38))
 					else:
-						var grad: float = 0.78 + 0.28 * (1.0 - float(yy - wy0) / float(maxi(1, wy1 - wy0)))
-						img.set_pixel(xx, yy, Color(win_col.r * grad, win_col.g * grad, win_col.b * grad, 1.0))
-						em_img.set_pixel(xx, yy, em_col * grad)
-
-	var tex := ImageTexture.create_from_image(img)
-	var em_tex := ImageTexture.create_from_image(em_img)
-	var mat := StandardMaterial3D.new()
-	mat.albedo_texture = tex
-	mat.roughness = 0.82
-	mat.metallic = 0.05
-	mat.emission_enabled = true
-	mat.emission_texture = em_tex
-	mat.emission_energy_multiplier = 0.85
-	mat.uv1_triplanar = true
-	mat.uv1_world_triplanar = false
-	mat.uv1_scale = Vector3(0.09, 0.09, 0.09)
-	_facade_mat_cache[key] = mat
-	return mat
+						img.set_pixel(xx, yy, win_col)
+						em_img.set_pixel(xx, yy, em_col)
+	var fb_mat := StandardMaterial3D.new()
+	fb_mat.albedo_texture = ImageTexture.create_from_image(img)
+	fb_mat.roughness = 0.82
+	fb_mat.emission_enabled = true
+	fb_mat.emission_texture = ImageTexture.create_from_image(em_img)
+	fb_mat.emission_energy_multiplier = 0.75
+	fb_mat.uv1_triplanar = true
+	fb_mat.uv1_scale = Vector3(0.09, 0.09, 0.09)
+	_facade_mat_cache[key] = fb_mat
+	return fb_mat
 
 
 static func get_road_material() -> ShaderMaterial:
@@ -169,6 +234,18 @@ static func get_road_material() -> ShaderMaterial:
 		_road_mat = ShaderMaterial.new()
 		_road_mat.shader = WET_ROAD_SHADER
 	return _road_mat
+
+
+static func add_textured_quad(parent: Node3D, size: Vector2, pos: Vector3, mat: Material, rot: Vector3 = Vector3.ZERO) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var q := QuadMesh.new()
+	q.size = size
+	mi.mesh = q
+	mi.material_override = mat
+	mi.position = pos
+	mi.rotation = rot
+	parent.add_child(mi)
+	return mi
 
 
 # ---------------------------------------------------------------------------
@@ -508,125 +585,175 @@ static func build_weapon_mesh(weapon_id: String) -> Node3D:
 # Characters (Sculpted V-taper anatomy, hip/shoulder pivots, rounded joints!)
 # ---------------------------------------------------------------------------
 
+static func _add_dark_aura_wisps(parent: Node3D, amount: int = 8, height_span: float = 1.6, radius: float = 0.42) -> CPUParticles3D:
+	## Subtle dark-violet/magenta aura wisps for elite anime-infected zombies (low count for Android FPS).
+	var p := CPUParticles3D.new()
+	p.name = "DarkAuraWisps"
+	p.amount = amount
+	p.lifetime = 0.95
+	p.preprocess = 0.4
+	p.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	p.emission_box_extents = Vector3(radius, height_span * 0.35, radius)
+	p.position = Vector3(0.0, height_span * 0.55, 0.0)
+	p.direction = Vector3(0.0, 1.0, 0.0)
+	p.spread = 32.0
+	p.initial_velocity_min = 0.35
+	p.initial_velocity_max = 0.9
+	p.gravity = Vector3(0.0, 0.8, 0.0)
+	p.scale_amount_min = 0.7
+	p.scale_amount_max = 1.45
+	p.mesh = get_particle_box_mesh(false)
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.albedo_color = Color(0.58, 0.18, 0.85, 0.52)
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	p.material_override = mat
+	p.emitting = true
+	parent.add_child(p)
+	return p
+
+
 static func build_survivor_rig() -> Dictionary:
 	var root := Node3D.new()
 	root.name = "SurvivorVisual"
 
-	# Warm high-contrast survivor palette vs cool desaturated zombies (L4D2 rule)
-	var skin := make_cel_material(Color(0.84, 0.65, 0.51), 0.72, Color.BLACK, 0.0, 0.02, Color(0.55, 0.65, 0.8), 0.22)
-	var shirt := make_cel_material(Color(0.24, 0.37, 0.46), 0.84, Color.BLACK, 0.0, 0.022)
-	var vest := make_cel_material(Color(0.32, 0.29, 0.23), 0.78, Color.BLACK, 0.0, 0.02)
-	var pouch_mat := make_cel_material(Color(0.4, 0.34, 0.25), 0.82, Color.BLACK, 0.0, 0.014)
-	var pants := make_cel_material(Color(0.26, 0.25, 0.2), 0.88, Color.BLACK, 0.0, 0.02)
-	var boot_mat := make_cel_material(Color(0.14, 0.13, 0.12), 0.85, Color.BLACK, 0.0, 0.018)
-	var pad_mat := make_cel_material(Color(0.18, 0.2, 0.23), 0.58, Color.BLACK, 0.0, 0.016, Color(0.5, 0.58, 0.72), 0.22, 0.25)
-	var pack_mat := make_cel_material(Color(0.22, 0.28, 0.33), 0.78, Color.BLACK, 0.0, 0.02)
-	var bedroll_mat := make_cel_material(Color(0.58, 0.35, 0.22), 0.86, Color.BLACK, 0.0, 0.018)
-	var scarf_mat := make_cel_material(Color(0.86, 0.44, 0.18), 0.82, Color.BLACK, 0.0, 0.018, Color(1.0, 0.68, 0.35), 0.28)
-	var helmet_mat := make_cel_material(Color(0.24, 0.29, 0.25), 0.65, Color.BLACK, 0.0, 0.02)
-	var cyan_trim := make_cel_material(Color(0.18, 0.92, 1.0), 0.18, Color(0.1, 0.9, 1.0), 1.15, 0.0)
-	var led_green := make_cel_material(Color(0.25, 1.0, 0.45), 0.1, Color(0.2, 1.0, 0.4), 1.2, 0.0)
-	var metal := make_cel_material(Color(0.55, 0.59, 0.64), 0.32, Color.BLACK, 0.0, 0.012, Color(0.8, 0.85, 0.95), 0.3, 0.78)
-	var hair := make_cel_material(Color(0.22, 0.14, 0.1), 0.85, Color.BLACK, 0.0, 0.016)
-	var visor_glass := make_cel_material(Color(0.24, 0.56, 0.72), 0.14, Color(0.15, 0.42, 0.58), 0.45, 0.01)
+	# Style 4 Anime Hero palette (Genshin Impact x Highschool of the Dead)
+	var skin := make_cel_material(Color(0.95, 0.78, 0.66), 0.62, Color.BLACK, 0.0, 0.018, Color(1.0, 0.84, 0.72), 0.32)
+	var undershirt := make_cel_material(Color(0.9, 0.87, 0.83), 0.78, Color.BLACK, 0.0, 0.016)
+	var jacket := make_cel_material(Color(0.28, 0.38, 0.32), 0.74, Color.BLACK, 0.0, 0.02, Color(1.0, 0.84, 0.68), 0.34)
+	var jacket_dark := make_cel_material(Color(0.18, 0.25, 0.22), 0.78, Color.BLACK, 0.0, 0.016)
+	var leather := make_cel_material(Color(0.24, 0.15, 0.12), 0.62, Color.BLACK, 0.0, 0.014)
+	var pants := make_cel_material(Color(0.2, 0.22, 0.28), 0.82, Color.BLACK, 0.0, 0.018)
+	var boot_mat := make_cel_material(Color(0.15, 0.12, 0.13), 0.68, Color.BLACK, 0.0, 0.016)
+	var pack_mat := make_cel_material(Color(0.32, 0.36, 0.26), 0.78, Color.BLACK, 0.0, 0.018)
+	var bedroll_mat := make_cel_material(Color(0.68, 0.44, 0.28), 0.82, Color.BLACK, 0.0, 0.016)
+	var scarf_mat := make_cel_material(Color(0.86, 0.14, 0.2), 0.68, Color(0.75, 0.08, 0.12), 0.22, 0.016, Color(1.0, 0.62, 0.56), 0.36)
+	var scarf_tip_mat := make_cel_material(Color(0.96, 0.22, 0.26), 0.65, Color(0.85, 0.12, 0.16), 0.28, 0.014, Color(1.0, 0.68, 0.62), 0.38)
+	var hair_mat := make_cel_material(Color(0.18, 0.12, 0.1), 0.52, Color.BLACK, 0.0, 0.016, Color(0.95, 0.72, 0.58), 0.34)
+	var hair_hi_mat := make_cel_material(Color(0.38, 0.25, 0.19), 0.38, Color.BLACK, 0.0, 0.0, Color(1.0, 0.8, 0.66), 0.32)
+	var eye_dark := make_cel_material(Color(0.1, 0.08, 0.12), 0.2, Color.BLACK, 0.0, 0.0)
+	var eye_iris := make_cel_material(Color(0.62, 0.34, 0.16), 0.15, Color(0.45, 0.24, 0.1), 0.35, 0.0)
+	var eye_white := make_cel_material(Color(0.98, 0.96, 0.96), 0.2, Color.BLACK, 0.0, 0.0)
+	var brass := make_cel_material(Color(0.86, 0.68, 0.28), 0.3, Color.BLACK, 0.0, 0.01, Color(1.0, 0.88, 0.56), 0.35, 0.82)
+	var cyan_led := make_cel_material(Color(0.24, 0.94, 1.0), 0.12, Color(0.18, 0.9, 1.0), 1.15, 0.0)
+	var metal := make_cel_material(Color(0.62, 0.66, 0.72), 0.3, Color.BLACK, 0.0, 0.01, Color(0.86, 0.9, 1.0), 0.32, 0.82)
 
-	# Hip-pivoted tapered legs with rounded knees, cargo pouches & sculpted boots (sole sits at y=0.0!)
-	var leg_l := add_sphere(root, 0.095, Vector3(-0.135, 0.72, 0.0), pants, Vector3(1.0, 1.0, 1.05), 5, 8)
-	add_tapered_limb(leg_l, 0.098, 0.076, 0.34, Vector3(0.0, -0.17, 0.0), pants, 8, Vector3.ZERO, false, true)
-	add_tapered_limb(leg_l, 0.074, 0.06, 0.29, Vector3(0.0, -0.47, 0.0), pants, 8, Vector3.ZERO, false, false)
-	# Knee pad dome
-	add_sphere(leg_l, 0.076, Vector3(0.0, -0.33, -0.055), pad_mat, Vector3(0.95, 1.05, 0.65), 4, 8)
-	# Cargo thigh pouch
-	add_capsule(leg_l, 0.045, 0.15, Vector3(-0.095, -0.16, 0.0), pouch_mat, 6, 2)
-	# Sculpted boot w/ rounded toe & tread sole
-	add_capsule(leg_l, 0.068, 0.16, Vector3(0.0, -0.61, 0.0), boot_mat, 8, 2)
-	add_capsule(leg_l, 0.062, 0.22, Vector3(0.0, -0.66, -0.065), boot_mat, 8, 2, Vector3(PI * 0.5, 0.0, 0.0))
+	# Hip-pivoted tapered anime legs w/ laced combat boots (sole cleanly at y=0.0!)
+	var leg_l := add_sphere(root, 0.09, Vector3(-0.13, 0.74, 0.0), pants, Vector3(0.98, 1.0, 1.02), 5, 8)
+	add_tapered_limb(leg_l, 0.092, 0.072, 0.36, Vector3(0.0, -0.18, 0.0), pants, 8, Vector3.ZERO, false, true)
+	add_tapered_limb(leg_l, 0.07, 0.056, 0.3, Vector3(0.0, -0.49, 0.0), pants, 8, Vector3.ZERO, false, false)
+	add_sphere(leg_l, 0.068, Vector3(0.0, -0.35, -0.048), jacket_dark, Vector3(0.9, 1.0, 0.62), 4, 8)
+	add_capsule(leg_l, 0.064, 0.16, Vector3(0.0, -0.63, 0.0), boot_mat, 8, 2)
+	add_capsule(leg_l, 0.058, 0.21, Vector3(0.0, -0.68, -0.06), boot_mat, 8, 2, Vector3(PI * 0.5, 0.0, 0.0))
 
-	var leg_r := add_sphere(root, 0.095, Vector3(0.135, 0.72, 0.0), pants, Vector3(1.0, 1.0, 1.05), 5, 8)
-	add_tapered_limb(leg_r, 0.098, 0.076, 0.34, Vector3(0.0, -0.17, 0.0), pants, 8, Vector3.ZERO, false, true)
-	add_tapered_limb(leg_r, 0.074, 0.06, 0.29, Vector3(0.0, -0.47, 0.0), pants, 8, Vector3.ZERO, false, false)
-	add_sphere(leg_r, 0.076, Vector3(0.0, -0.33, -0.055), pad_mat, Vector3(0.95, 1.05, 0.65), 4, 8)
-	# Drop-leg tactical holster
-	add_capsule(leg_r, 0.042, 0.16, Vector3(0.095, -0.18, -0.01), pad_mat, 6, 2)
-	add_capsule(leg_r, 0.068, 0.16, Vector3(0.0, -0.61, 0.0), boot_mat, 8, 2)
-	add_capsule(leg_r, 0.062, 0.22, Vector3(0.0, -0.66, -0.065), boot_mat, 8, 2, Vector3(PI * 0.5, 0.0, 0.0))
+	var leg_r := add_sphere(root, 0.09, Vector3(0.13, 0.74, 0.0), pants, Vector3(0.98, 1.0, 1.02), 5, 8)
+	add_tapered_limb(leg_r, 0.092, 0.072, 0.36, Vector3(0.0, -0.18, 0.0), pants, 8, Vector3.ZERO, false, true)
+	add_tapered_limb(leg_r, 0.07, 0.056, 0.3, Vector3(0.0, -0.49, 0.0), pants, 8, Vector3.ZERO, false, false)
+	add_sphere(leg_r, 0.068, Vector3(0.0, -0.35, -0.048), jacket_dark, Vector3(0.9, 1.0, 0.62), 4, 8)
+	# Thigh leather holster strap & sidearm sheath
+	add_torus(leg_r, 0.068, 0.088, Vector3(0.0, -0.16, 0.0), leather, 8, 4)
+	add_capsule(leg_r, 0.036, 0.15, Vector3(0.09, -0.18, -0.01), leather, 6, 2)
+	add_capsule(leg_r, 0.064, 0.16, Vector3(0.0, -0.63, 0.0), boot_mat, 8, 2)
+	add_capsule(leg_r, 0.058, 0.21, Vector3(0.0, -0.68, -0.06), boot_mat, 8, 2, Vector3(PI * 0.5, 0.0, 0.0))
 
-	# Sculpted pelvis + V-taper athletic torso & layered plate carrier
-	add_sphere(root, 0.21, Vector3(0.0, 0.74, 0.0), pants, Vector3(1.12, 0.65, 0.78), 5, 10)
-	var torso := add_tapered_limb(root, 0.255, 0.185, 0.58, Vector3(0.0, 1.05, 0.0), shirt, 10, Vector3.ZERO, true, false)
-	torso.scale = Vector3(1.1, 1.0, 0.72)
+	# Athletic slim anime pelvis + V-taper cropped olive-slate field jacket over cream tee
+	add_sphere(root, 0.185, Vector3(0.0, 0.76, 0.0), pants, Vector3(1.12, 0.65, 0.76), 5, 10)
+	var torso := add_tapered_limb(root, 0.24, 0.165, 0.56, Vector3(0.0, 1.06, 0.0), jacket, 10, Vector3.ZERO, true, false)
+	torso.scale = Vector3(1.12, 1.0, 0.72)
 
-	# Utility belt & buckle
+	# Cream shirt V-panel peek + leather chest strap + brass belt buckle
+	add_wedge(torso, Vector3(0.16, 0.34, 0.1), Vector3(0.0, 0.08, -0.22), undershirt, Vector3(PI, 0.0, 0.0), 0.5)
+	add_capsule(torso, 0.025, 0.52, Vector3(-0.08, 0.02, -0.2), leather, 6, 2, Vector3(0.0, 0.0, 0.55))
+	add_capsule(torso, 0.035, 0.1, Vector3(-0.14, 0.14, -0.18), jacket_dark, 6, 2)
+	add_sphere(torso, 0.015, Vector3(-0.14, 0.19, -0.2), cyan_led, Vector3.ONE, 4, 6)
+	# Popped anime jacket collar
+	add_torus(torso, 0.11, 0.19, Vector3(0.0, 0.25, 0.0), jacket_dark, 10, 4)
+
 	var belt_root := Node3D.new()
-	belt_root.position = Vector3(0.0, 0.79, 0.0)
+	belt_root.position = Vector3(0.0, 0.81, 0.0)
 	root.add_child(belt_root)
-	add_torus(belt_root, 0.16, 0.24, Vector3.ZERO, boot_mat, 10, 5)
-	add_box(belt_root, Vector3(0.11, 0.09, 0.05), Vector3(0.0, 0.0, -0.19), metal)
+	add_torus(belt_root, 0.145, 0.215, Vector3.ZERO, leather, 10, 5)
+	add_box(belt_root, Vector3(0.09, 0.075, 0.045), Vector3(0.0, 0.0, -0.175), brass)
+	add_capsule(belt_root, 0.038, 0.11, Vector3(-0.17, -0.02, -0.06), leather, 6, 2)
 
-	# Plate carrier armor shell + angled shoulder pauldrons
-	var rig_root := Node3D.new()
-	rig_root.position = Vector3(0.0, 1.06, 0.0)
-	root.add_child(rig_root)
-	add_tapered_limb(rig_root, 0.265, 0.215, 0.42, Vector3.ZERO, vest, 10, Vector3.ZERO, false, false).scale = Vector3(1.08, 1.0, 0.8)
-	add_wedge(rig_root, Vector3(0.19, 0.11, 0.28), Vector3(-0.27, 0.24, 0.0), pad_mat, Vector3(0.0, 0.0, 0.22), 0.5)
-	add_wedge(rig_root, Vector3(0.19, 0.11, 0.28), Vector3(0.27, 0.24, 0.0), pad_mat, Vector3(0.0, 0.0, -0.22), 0.5)
-	# Front tactical mag pouches
-	for px: float in [-0.125, 0.0, 0.125]:
-		add_capsule(rig_root, 0.044, 0.14, Vector3(px, -0.05, -0.19), pouch_mat, 6, 2)
-	# Walkie radio + glowing green LED
-	add_capsule(rig_root, 0.032, 0.12, Vector3(-0.17, 0.13, -0.17), pad_mat, 6, 2)
-	add_sphere(rig_root, 0.015, Vector3(-0.17, 0.185, -0.19), led_green, Vector3.ONE, 4, 6)
-	# Warm sculpted scarf/collar ring + draped tail wedge
-	add_torus(rig_root, 0.11, 0.21, Vector3(0.0, 0.265, -0.01), scarf_mat, 10, 6)
-	add_wedge(rig_root, Vector3(0.18, 0.22, 0.07), Vector3(0.06, 0.18, 0.17), scarf_mat, Vector3(-0.35, 0.15, 0.18), 0.5)
+	# Iconic Crimson Anime Scarf Collar + 5 Chained Animated Flowing Ribbon Segments!
+	var scarf_collar := add_torus(root, 0.11, 0.205, Vector3(0.0, 1.32, 0.0), scarf_mat, 12, 6, Vector3(0.14, 0.0, 0.0))
+	scarf_collar.scale = Vector3(1.06, 0.85, 1.06)
 
-	# Sculpted survival backpack w/ rounded bedroll, cyan trim, canteen & whip antenna
-	var backpack := add_capsule(root, 0.175, 0.48, Vector3(0.0, 1.07, 0.24), pack_mat, 10, 3)
-	backpack.scale = Vector3(1.16, 1.0, 0.68)
-	# Trim bars & rear pouch
-	add_capsule(root, 0.025, 0.34, Vector3(-0.12, 1.07, 0.36), cyan_trim, 6, 2)
-	add_capsule(root, 0.025, 0.34, Vector3(0.12, 1.07, 0.36), cyan_trim, 6, 2)
-	add_capsule(root, 0.08, 0.16, Vector3(0.0, 0.96, 0.36), pouch_mat, 8, 2, Vector3(0.0, 0.0, PI * 0.5))
-	# Rounded bedroll on top w/ straps
-	add_cyl(root, 0.085, 0.085, 0.44, Vector3(0.0, 1.33, 0.24), bedroll_mat, 10, Vector3(0.0, 0.0, PI * 0.5))
-	add_torus(root, 0.072, 0.095, Vector3(-0.12, 1.33, 0.24), boot_mat, 8, 4, Vector3(0.0, 0.0, PI * 0.5))
-	add_torus(root, 0.072, 0.095, Vector3(0.12, 1.33, 0.24), boot_mat, 8, 4, Vector3(0.0, 0.0, PI * 0.5))
-	# Side canteen + whip antenna
-	add_capsule(root, 0.056, 0.18, Vector3(-0.25, 1.0, 0.24), metal, 8, 2)
-	add_tapered_limb(root, 0.008, 0.015, 0.56, Vector3(0.18, 1.54, 0.28), pad_mat, 6, Vector3(-0.08, 0.0, -0.05), false, false)
-	add_sphere(root, 0.02, Vector3(0.195, 1.82, 0.258), cyan_trim, Vector3.ONE, 4, 6)
+	var scarf_segments: Array[Node3D] = []
+	var seg_parent: Node3D = root
+	var seg_widths: Array[float] = [0.16, 0.18, 0.16, 0.13, 0.09]
+	var seg_lens: Array[float] = [0.22, 0.24, 0.24, 0.22, 0.2]
+	for si: int in range(5):
+		var pivot := Node3D.new()
+		pivot.name = "ScarfSeg_%d" % si
+		if si == 0:
+			pivot.position = Vector3(0.07, 1.32, 0.16)
+			pivot.rotation = Vector3(-0.42, 0.14, 0.06)
+		else:
+			pivot.position = Vector3(0.0, -seg_lens[si - 1] * 0.82, seg_lens[si - 1] * 0.35)
+		seg_parent.add_child(pivot)
+		var smat: Material = scarf_tip_mat if si >= 3 else scarf_mat
+		var sw: float = seg_widths[si]
+		var sl: float = seg_lens[si]
+		add_box(pivot, Vector3(sw, sl, 0.028), Vector3(0.0, -sl * 0.42, sl * 0.18), smat, Vector3(-0.42, 0.0, 0.0))
+		if si == 4:
+			add_wedge(pivot, Vector3(sw * 0.9, 0.14, 0.028), Vector3(0.0, -sl * 0.88, sl * 0.36), smat, Vector3(PI - 0.42, 0.0, 0.0), 0.5)
+		scarf_segments.append(pivot)
+		seg_parent = pivot
 
-	# Sculpted head, rounded dome helmet, curved goggles, headset & boom mic
-	var head := add_sphere(root, 0.168, Vector3(0.0, 1.53, 0.0), skin, Vector3(0.95, 1.08, 1.0), 6, 12)
-	# Subtle nose ridge + hair cap
-	add_wedge(head, Vector3(0.05, 0.06, 0.06), Vector3(0.0, -0.01, -0.165), skin, Vector3(PI * 0.5, 0.0, 0.0), 0.5)
-	add_sphere(head, 0.17, Vector3(0.0, 0.04, 0.03), hair, Vector3(0.98, 0.72, 1.0), 5, 10)
-	# Rounded tactical helmet dome + angled rear skirt + brim
-	add_sphere(head, 0.198, Vector3(0.0, 0.075, 0.01), helmet_mat, Vector3(1.04, 0.74, 1.08), 6, 12)
-	add_wedge(head, Vector3(0.32, 0.09, 0.1), Vector3(0.0, 0.055, -0.18), helmet_mat, Vector3(0.25, 0.0, 0.0), 0.5)
-	# NVG bracket + rounded dual goggles pushed up on forehead
-	add_box(head, Vector3(0.08, 0.07, 0.06), Vector3(0.0, 0.145, -0.2), pad_mat)
-	for gx: float in [-0.075, 0.075]:
-		add_cyl(head, 0.052, 0.052, 0.06, Vector3(gx, 0.095, -0.19), pad_mat, 10, Vector3(PI * 0.5, 0.0, 0.0))
-		add_cyl(head, 0.04, 0.04, 0.066, Vector3(gx, 0.095, -0.192), visor_glass, 10, Vector3(PI * 0.5, 0.0, 0.0))
-	# Headset earcups + curved boom mic
-	add_sphere(head, 0.062, Vector3(-0.178, 0.01, 0.01), pad_mat, Vector3(0.65, 1.1, 0.95), 4, 8)
-	add_sphere(head, 0.062, Vector3(0.178, 0.01, 0.01), pad_mat, Vector3(0.65, 1.1, 0.95), 4, 8)
-	add_tapered_limb(head, 0.01, 0.012, 0.18, Vector3(-0.145, -0.055, -0.1), pad_mat, 5, Vector3(1.25, -0.45, 0.0), true, false)
+	# Detailed Olive Survival Backpack w/ bedroll, canteen & brass straps
+	var backpack := add_capsule(root, 0.16, 0.44, Vector3(0.0, 1.07, 0.22), pack_mat, 10, 3)
+	backpack.scale = Vector3(1.16, 1.0, 0.66)
+	add_capsule(root, 0.075, 0.16, Vector3(0.0, 0.96, 0.33), jacket_dark, 8, 2, Vector3(0.0, 0.0, PI * 0.5))
+	add_box(root, Vector3(0.04, 0.04, 0.03), Vector3(-0.08, 1.12, 0.35), brass)
+	add_box(root, Vector3(0.04, 0.04, 0.03), Vector3(0.08, 1.12, 0.35), brass)
+	# Rounded bedroll on top w/ leather straps
+	add_cyl(root, 0.076, 0.076, 0.4, Vector3(0.0, 1.31, 0.23), bedroll_mat, 10, Vector3(0.0, 0.0, PI * 0.5))
+	add_torus(root, 0.064, 0.084, Vector3(-0.11, 1.31, 0.23), leather, 8, 4, Vector3(0.0, 0.0, PI * 0.5))
+	add_torus(root, 0.064, 0.084, Vector3(0.11, 1.31, 0.23), leather, 8, 4, Vector3(0.0, 0.0, PI * 0.5))
+	# Side canteen
+	add_capsule(root, 0.05, 0.16, Vector3(-0.22, 1.0, 0.22), metal, 8, 2)
 
-	# Shoulder-pivoted tapered arms with elbow pads, gloved hands & cyan watch
-	var arm_l := add_sphere(root, 0.078, Vector3(-0.31, 1.29, -0.02), shirt, Vector3.ONE, 5, 8)
-	add_tapered_limb(arm_l, 0.074, 0.058, 0.28, Vector3(0.0, -0.12, -0.08), shirt, 8, Vector3(0.65, 0.0, 0.0), false, true)
-	add_sphere(arm_l, 0.068, Vector3(0.0, -0.22, -0.19), pad_mat, Vector3.ONE, 4, 8)
-	add_tapered_limb(arm_l, 0.058, 0.048, 0.26, Vector3(0.08, -0.2, -0.31), shirt, 8, Vector3(1.42, 0.45, 0.0), false, false)
-	add_sphere(arm_l, 0.058, Vector3(0.14, -0.18, -0.43), boot_mat, Vector3(0.95, 0.9, 1.15), 4, 8)
-	add_cyl(arm_l, 0.026, 0.026, 0.02, Vector3(0.07, -0.16, -0.38), cyan_trim, 8, Vector3(0.0, 0.0, 0.4))
+	# Stylized Anime Head (~1:6.5 heroic ratio): NO bulky helmet! Expressive eyes + spiky dark-brown hair!
+	var head := add_sphere(root, 0.188, Vector3(0.0, 1.56, -0.01), skin, Vector3(0.96, 1.06, 0.98), 7, 12)
+	add_wedge(head, Vector3(0.04, 0.05, 0.05), Vector3(0.0, -0.018, -0.178), skin, Vector3(PI * 0.5, 0.0, 0.0), 0.5)
+	# Anime expressive almond eyes + amber iris + white highlight + determined brows facing -Z
+	for sx: float in [-1.0, 1.0]:
+		add_box(head, Vector3(0.062, 0.048, 0.018), Vector3(sx * 0.064, 0.004, -0.174), eye_white)
+		add_sphere(head, 0.025, Vector3(sx * 0.064, 0.002, -0.18), eye_iris, Vector3(0.9, 1.15, 0.45), 4, 8)
+		add_sphere(head, 0.014, Vector3(sx * 0.064, 0.004, -0.186), eye_dark, Vector3(0.9, 1.1, 0.4), 4, 6)
+		add_sphere(head, 0.007, Vector3(sx * 0.054, 0.016, -0.19), eye_white, Vector3.ONE, 3, 6)
+		add_box(head, Vector3(0.072, 0.016, 0.022), Vector3(sx * 0.066, 0.046, -0.176), hair_mat, Vector3(0.0, 0.0, sx * -0.16))
 
-	var arm_r := add_sphere(root, 0.078, Vector3(0.31, 1.29, -0.02), shirt, Vector3.ONE, 5, 8)
-	add_tapered_limb(arm_r, 0.074, 0.058, 0.28, Vector3(0.0, -0.11, -0.1), shirt, 8, Vector3(0.85, 0.0, 0.0), false, true)
-	add_sphere(arm_r, 0.068, Vector3(0.0, -0.2, -0.22), pad_mat, Vector3.ONE, 4, 8)
-	add_tapered_limb(arm_r, 0.058, 0.048, 0.24, Vector3(-0.04, -0.16, -0.34), shirt, 8, Vector3(1.38, -0.2, 0.0), false, false)
-	add_sphere(arm_r, 0.058, Vector3(-0.06, -0.14, -0.44), boot_mat, Vector3(0.95, 0.9, 1.15), 4, 8)
+	# Spiky messy dark-brown anime hair crown + highlight ring + sweeping multi-lock wedges
+	add_sphere(head, 0.2, Vector3(0.0, 0.055, 0.025), hair_mat, Vector3(1.03, 0.88, 1.04), 6, 12)
+	add_torus(head, 0.145, 0.196, Vector3(0.0, 0.095, 0.018), hair_hi_mat, 12, 4, Vector3(0.18, 0.0, 0.0))
+	# Front bangs swept dynamically over brow
+	add_wedge(head, Vector3(0.09, 0.16, 0.08), Vector3(-0.08, 0.11, -0.18), hair_mat, Vector3(PI + 0.3, -0.25, 0.22), 0.35)
+	add_wedge(head, Vector3(0.08, 0.15, 0.08), Vector3(0.02, 0.12, -0.195), hair_mat, Vector3(PI + 0.25, 0.08, -0.18), 0.55)
+	add_wedge(head, Vector3(0.085, 0.15, 0.08), Vector3(0.1, 0.1, -0.17), hair_mat, Vector3(PI + 0.32, 0.28, -0.3), 0.6)
+	# Swept spiky side & back hair locks (distinct anime silhouette!)
+	add_wedge(head, Vector3(0.09, 0.22, 0.12), Vector3(-0.19, 0.08, -0.02), hair_mat, Vector3(0.2, 0.0, 0.85), 0.4)
+	add_wedge(head, Vector3(0.09, 0.22, 0.12), Vector3(0.19, 0.08, -0.02), hair_mat, Vector3(0.2, 0.0, -0.85), 0.6)
+	add_wedge(head, Vector3(0.11, 0.19, 0.14), Vector3(0.0, 0.17, 0.1), hair_hi_mat, Vector3(-1.18, 0.0, 0.1), 0.5)
+	add_wedge(head, Vector3(0.1, 0.26, 0.13), Vector3(-0.11, 0.13, 0.19), hair_mat, Vector3(-1.12, -0.32, 0.25), 0.5)
+	add_wedge(head, Vector3(0.1, 0.26, 0.13), Vector3(0.11, 0.13, 0.19), hair_mat, Vector3(-1.1, 0.32, -0.25), 0.5)
+	add_wedge(head, Vector3(0.12, 0.24, 0.14), Vector3(0.0, 0.02, 0.22), hair_mat, Vector3(-1.28, 0.0, 0.0), 0.5)
+
+	# Shoulder-pivoted arms: rolled jacket sleeves + exposed forearms + dark leather gloves
+	var arm_l := add_sphere(root, 0.072, Vector3(-0.3, 1.29, -0.02), jacket, Vector3.ONE, 5, 8)
+	add_tapered_limb(arm_l, 0.072, 0.062, 0.24, Vector3(0.0, -0.1, -0.07), jacket, 8, Vector3(0.65, 0.0, 0.0), false, true)
+	add_torus(arm_l, 0.05, 0.068, Vector3(0.0, -0.18, -0.14), jacket_dark, 8, 4, Vector3(0.65, 0.0, 0.0))
+	add_tapered_limb(arm_l, 0.054, 0.044, 0.27, Vector3(0.08, -0.2, -0.29), skin, 8, Vector3(1.42, 0.45, 0.0), false, false)
+	add_sphere(arm_l, 0.054, Vector3(0.14, -0.18, -0.42), boot_mat, Vector3(0.95, 0.9, 1.15), 4, 8)
+	add_cyl(arm_l, 0.024, 0.024, 0.02, Vector3(0.07, -0.16, -0.37), cyan_led, 8, Vector3(0.0, 0.0, 0.4))
+
+	var arm_r := add_sphere(root, 0.072, Vector3(0.3, 1.29, -0.02), jacket, Vector3.ONE, 5, 8)
+	add_tapered_limb(arm_r, 0.072, 0.062, 0.24, Vector3(0.0, -0.1, -0.09), jacket, 8, Vector3(0.85, 0.0, 0.0), false, true)
+	add_torus(arm_r, 0.05, 0.068, Vector3(0.0, -0.17, -0.18), jacket_dark, 8, 4, Vector3(0.85, 0.0, 0.0))
+	add_tapered_limb(arm_r, 0.054, 0.044, 0.25, Vector3(-0.04, -0.16, -0.32), skin, 8, Vector3(1.38, -0.2, 0.0), false, false)
+	add_sphere(arm_r, 0.054, Vector3(-0.06, -0.14, -0.43), boot_mat, Vector3(0.95, 0.9, 1.15), 4, 8)
 
 	# Weapon pivot & default gun silhouette
 	var weapon_pivot := Node3D.new()
@@ -637,12 +764,12 @@ static func build_survivor_rig() -> Dictionary:
 	gun_body.name = "GunBody"
 	weapon_pivot.add_child(gun_body)
 
-	# Sculpted baseball bat w/ rounded barrel cap, tape grip & steel collar bands
-	var bat_mat := make_cel_material(Color(0.6, 0.39, 0.22), 0.7, Color.BLACK, 0.0, 0.016)
-	var bat := add_tapered_limb(weapon_pivot, 0.056, 0.024, 0.88, Vector3(0.1, 0.05, -0.25), bat_mat, 10, Vector3(1.3, 0.0, 0.0), true, true)
-	add_cyl(bat, 0.031, 0.029, 0.25, Vector3(0.0, -0.28, 0.0), boot_mat, 10)
-	add_torus(bat, 0.046, 0.059, Vector3(0.0, 0.27, 0.0), metal, 10, 4)
-	add_torus(bat, 0.042, 0.054, Vector3(0.0, 0.15, 0.0), metal, 10, 4)
+	# Sleek anime baseball bat / blade proxy w/ crimson tape grip & steel bands
+	var bat_mat := make_cel_material(Color(0.72, 0.5, 0.3), 0.62, Color.BLACK, 0.0, 0.015)
+	var bat := add_tapered_limb(weapon_pivot, 0.054, 0.024, 0.9, Vector3(0.1, 0.05, -0.25), bat_mat, 10, Vector3(1.3, 0.0, 0.0), true, true)
+	add_cyl(bat, 0.031, 0.029, 0.26, Vector3(0.0, -0.28, 0.0), scarf_mat, 10)
+	add_torus(bat, 0.044, 0.058, Vector3(0.0, 0.27, 0.0), metal, 10, 4)
+	add_torus(bat, 0.04, 0.053, Vector3(0.0, 0.15, 0.0), metal, 10, 4)
 	bat.visible = false
 
 	return {
@@ -656,25 +783,26 @@ static func build_survivor_rig() -> Dictionary:
 		"backpack": backpack,
 		"weapon_pivot": weapon_pivot,
 		"gun_body": gun_body,
-		"bat": bat
+		"bat": bat,
+		"scarf_segments": scarf_segments
 	}
 
 
-static func build_world_hp_bar(width: float = 1.18, fill_color: Color = Color(0.96, 0.22, 0.16)) -> Dictionary:
+static func build_world_hp_bar(width: float = 1.18, fill_color: Color = Color(0.96, 0.22, 0.32)) -> Dictionary:
 	var bar_root := Node3D.new()
 	bar_root.name = "WorldHPBar"
-	var bg_mat := make_cel_material(Color(0.06, 0.07, 0.1), 0.9, Color.BLACK, 0.0, 0.01)
-	var border_mat := make_cel_material(Color(0.24, 0.26, 0.32), 0.6, Color.BLACK, 0.0, 0.0)
-	var fill_mat := make_cel_material(fill_color, 0.15, fill_color, 1.25, 0.0)
+	var bg_mat := make_cel_material(Color(0.08, 0.05, 0.12), 0.9, Color.BLACK, 0.0, 0.008)
+	var border_mat := make_cel_material(Color(0.88, 0.84, 0.88), 0.5, Color.BLACK, 0.0, 0.0)
+	var fill_mat := make_cel_material(fill_color, 0.15, fill_color, 1.15, 0.0)
 
-	add_box(bar_root, Vector3(width + 0.08, 0.16, 0.04), Vector3.ZERO, border_mat)
-	add_box(bar_root, Vector3(width + 0.02, 0.11, 0.05), Vector3.ZERO, bg_mat)
+	add_box(bar_root, Vector3(width + 0.08, 0.15, 0.04), Vector3.ZERO, border_mat)
+	add_box(bar_root, Vector3(width + 0.02, 0.1, 0.05), Vector3.ZERO, bg_mat)
 
 	var fill_pivot := Node3D.new()
 	fill_pivot.position = Vector3(-width * 0.5, 0.0, 0.025)
 	bar_root.add_child(fill_pivot)
 
-	var fill_mesh := add_box(fill_pivot, Vector3(width, 0.095, 0.03), Vector3(width * 0.5, 0.0, 0.0), fill_mat)
+	var fill_mesh := add_box(fill_pivot, Vector3(width, 0.085, 0.03), Vector3(width * 0.5, 0.0, 0.0), fill_mat)
 	return {
 		"root": bar_root,
 		"fill": fill_pivot,
@@ -689,61 +817,65 @@ static func build_zombie_rig(archetype: String) -> Dictionary:
 	var root := Node3D.new()
 	root.name = "Zombie_%s" % archetype
 
+	# Style 4 Dark-Aura Anime Infected: pale lavender-violet-grey skin & vivid magenta/crimson eyes!
 	var scale_val := 1.0
-	var skin_col := Color(0.45, 0.53, 0.42)
-	var cloth_col := Color(0.32, 0.27, 0.23)
-	var pants_col := Color(0.2, 0.22, 0.27)
-	var eye_col := Color(0.96, 0.24, 0.16)
-	var rim_col := Color(0.28, 0.42, 0.62)
+	var skin_col := Color(0.64, 0.62, 0.72)
+	var cloth_col := Color(0.22, 0.24, 0.34)
+	var pants_col := Color(0.16, 0.16, 0.24)
+	var eye_col := Color(1.0, 0.18, 0.45)
+	var rim_col := Color(0.72, 0.34, 0.92)
+	var z_hair_col := Color(0.16, 0.13, 0.22)
 
-	var shambler_clothes: Array[Color] = [
-		Color(0.33, 0.27, 0.22),
-		Color(0.25, 0.31, 0.36),
-		Color(0.38, 0.24, 0.24),
-		Color(0.3, 0.33, 0.26),
-		Color(0.42, 0.38, 0.32),
+	var shambler_styles: Array[Color] = [
+		Color(0.82, 0.82, 0.86), # torn white school shirt
+		Color(0.18, 0.22, 0.36), # navy sailor/blazer jacket
+		Color(0.56, 0.58, 0.64), # Japanese office shirt
+		Color(0.28, 0.24, 0.34), # muted plum hoodie
+		Color(0.32, 0.38, 0.4),  # faded slate jacket
 	]
 
 	match archetype:
 		"runner":
-			scale_val = rng.randf_range(0.92, 1.02)
-			skin_col = _jitter_color(rng, Color(0.55, 0.45, 0.43), 0.03, 0.06, 0.06)
-			cloth_col = _jitter_color(rng, Color(0.56, 0.19, 0.17), 0.04, 0.1, 0.08)
-			pants_col = _jitter_color(rng, Color(0.16, 0.17, 0.21), 0.02, 0.04, 0.05)
-			eye_col = Color(1.0, 0.56, 0.12)
-			rim_col = Color(0.62, 0.32, 0.22)
+			scale_val = rng.randf_range(0.92, 1.03)
+			skin_col = _jitter_color(rng, Color(0.68, 0.6, 0.7), 0.03, 0.06, 0.06)
+			cloth_col = _jitter_color(rng, Color(0.62, 0.16, 0.26), 0.04, 0.08, 0.08)
+			pants_col = Color(0.14, 0.14, 0.2)
+			eye_col = Color(1.0, 0.38, 0.18)
+			rim_col = Color(0.95, 0.28, 0.56)
 		"brute":
 			scale_val = rng.randf_range(1.9, 2.08)
-			skin_col = _jitter_color(rng, Color(0.39, 0.44, 0.42), 0.02, 0.05, 0.04)
-			cloth_col = _jitter_color(rng, Color(0.22, 0.24, 0.22), 0.02, 0.04, 0.04)
-			pants_col = _jitter_color(rng, Color(0.18, 0.2, 0.17), 0.02, 0.04, 0.04)
-			eye_col = Color(1.0, 0.18, 0.1)
-			rim_col = Color(0.75, 0.22, 0.18)
+			skin_col = _jitter_color(rng, Color(0.46, 0.44, 0.58), 0.02, 0.05, 0.04)
+			cloth_col = Color(0.18, 0.16, 0.26)
+			pants_col = Color(0.14, 0.13, 0.2)
+			eye_col = Color(1.0, 0.16, 0.32)
+			rim_col = Color(0.88, 0.2, 0.62)
 		"crawler":
 			scale_val = rng.randf_range(0.78, 0.9)
-			skin_col = _jitter_color(rng, Color(0.46, 0.45, 0.4), 0.03, 0.05, 0.06)
-			cloth_col = _jitter_color(rng, Color(0.35, 0.32, 0.28), 0.03, 0.06, 0.06)
-			pants_col = Color(0.22, 0.2, 0.18)
-			eye_col = Color(0.98, 0.72, 0.18)
+			skin_col = _jitter_color(rng, Color(0.6, 0.58, 0.68), 0.03, 0.05, 0.06)
+			cloth_col = _jitter_color(rng, Color(0.32, 0.28, 0.38), 0.03, 0.06, 0.06)
+			pants_col = Color(0.18, 0.16, 0.22)
+			eye_col = Color(1.0, 0.32, 0.68)
 		"riot":
 			scale_val = rng.randf_range(1.08, 1.16)
-			skin_col = _jitter_color(rng, Color(0.41, 0.5, 0.38), 0.02, 0.05, 0.05)
-			cloth_col = Color(0.14, 0.17, 0.23)
-			pants_col = Color(0.11, 0.13, 0.18)
-			eye_col = Color(1.0, 0.8, 0.22)
-			rim_col = Color(0.35, 0.58, 0.86)
+			skin_col = _jitter_color(rng, Color(0.58, 0.58, 0.7), 0.02, 0.05, 0.05)
+			cloth_col = Color(0.13, 0.16, 0.26)
+			pants_col = Color(0.1, 0.12, 0.2)
+			eye_col = Color(1.0, 0.72, 0.22)
+			rim_col = Color(0.52, 0.46, 0.96)
 		_:
 			scale_val = rng.randf_range(0.93, 1.07)
-			skin_col = _jitter_color(rng, Color(0.45, 0.54, 0.41), 0.04, 0.07, 0.07)
-			cloth_col = _jitter_color(rng, shambler_clothes[rng.randi() % shambler_clothes.size()], 0.04, 0.08, 0.08)
-			pants_col = _jitter_color(rng, Color(0.21, 0.23, 0.28), 0.03, 0.06, 0.06)
+			skin_col = _jitter_color(rng, Color(0.64, 0.62, 0.72), 0.04, 0.06, 0.06)
+			cloth_col = _jitter_color(rng, shambler_styles[rng.randi() % shambler_styles.size()], 0.03, 0.06, 0.06)
+			pants_col = _jitter_color(rng, Color(0.16, 0.17, 0.25), 0.03, 0.06, 0.05)
 
-	var skin := make_cel_material(skin_col, 0.8, Color.BLACK, 0.0, 0.022, rim_col, 0.24)
-	var cloth := make_cel_material(cloth_col, 0.86, Color.BLACK, 0.0, 0.022, rim_col, 0.22)
-	var pants := make_cel_material(pants_col, 0.9, Color.BLACK, 0.0, 0.02, rim_col, 0.18)
+	var skin := make_cel_material(skin_col, 0.78, Color.BLACK, 0.0, 0.02, rim_col, 0.32)
+	var cloth := make_cel_material(cloth_col, 0.84, Color.BLACK, 0.0, 0.02, rim_col, 0.26)
+	var pants := make_cel_material(pants_col, 0.88, Color.BLACK, 0.0, 0.018, rim_col, 0.22)
 	var eye_mat := make_cel_material(eye_col, 0.1, eye_col, 1.35, 0.0)
-	var blood_mat := make_cel_material(Color(0.44, 0.08, 0.08), 0.55, Color.BLACK, 0.0, 0.0)
-	var bone_mat := make_cel_material(Color(0.84, 0.8, 0.68), 0.72, Color.BLACK, 0.0, 0.012)
+	var z_hair_mat := make_cel_material(z_hair_col, 0.68, Color.BLACK, 0.0, 0.014, rim_col, 0.26)
+	var blood_mat := make_cel_material(Color(0.52, 0.08, 0.16), 0.52, Color.BLACK, 0.0, 0.0)
+	var bone_mat := make_cel_material(Color(0.88, 0.82, 0.82), 0.7, Color.BLACK, 0.0, 0.012)
+	var tie_mat := make_cel_material(Color(0.76, 0.16, 0.22), 0.75, Color.BLACK, 0.0, 0.01)
 
 	var leg_l: MeshInstance3D = null
 	var leg_r: MeshInstance3D = null
@@ -758,21 +890,18 @@ static func build_zombie_rig(archetype: String) -> Dictionary:
 	var vein_mats: Array[ShaderMaterial] = []
 
 	if archetype == "crawler":
-		# Arched low predatory spine + curved ribs + splayed claws + trailing tapered legs
-		torso = add_capsule(root, 0.19, 0.72, Vector3(0.0, 0.22, 0.0), cloth, 10, 3, Vector3(PI * 0.46, 0.0, 0.0))
+		torso = add_capsule(root, 0.185, 0.72, Vector3(0.0, 0.22, 0.0), cloth, 10, 3, Vector3(PI * 0.46, 0.0, 0.0))
 		torso.scale = Vector3(1.15, 1.0, 0.78)
 		for i: int in range(3):
 			add_wedge(torso, Vector3(0.07, 0.14, 0.12), Vector3(0.0, -0.18 + float(i) * 0.19, -0.16), bone_mat, Vector3(-PI * 0.55, 0.0, 0.0), 0.35)
-		# Trailing torn tapered legs dragged behind
 		leg_l = add_tapered_limb(root, 0.082, 0.045, 0.46, Vector3(-0.17, 0.09, 0.46), pants, 7, Vector3(PI * 0.48, 0.2, 0.0), true, true)
 		leg_r = add_tapered_limb(root, 0.078, 0.04, 0.36, Vector3(0.16, 0.09, 0.4), blood_mat, 7, Vector3(PI * 0.48, -0.28, 0.0), true, true)
-		# Low rounded skull + snarling wedge jaw
-		head = add_sphere(root, 0.16, Vector3(0.0, 0.3, -0.45), skin, Vector3(0.95, 0.9, 1.05), 5, 10)
+		head = add_sphere(root, 0.162, Vector3(0.0, 0.3, -0.45), skin, Vector3(0.95, 0.92, 1.05), 5, 10)
 		head.rotation = Vector3(-0.24, rng.randf_range(-0.18, 0.18), 0.0)
 		add_sphere(head, 0.036, Vector3(-0.072, 0.03, -0.14), eye_mat, Vector3.ONE, 4, 6)
 		add_sphere(head, 0.036, Vector3(0.072, 0.03, -0.14), eye_mat, Vector3.ONE, 4, 6)
+		add_wedge(head, Vector3(0.12, 0.18, 0.1), Vector3(0.0, 0.14, 0.08), z_hair_mat, Vector3(-0.9, 0.0, 0.1), 0.5)
 		jaw = add_wedge(head, Vector3(0.18, 0.08, 0.14), Vector3(0.0, -0.11, -0.11), bone_mat, Vector3(0.45, 0.0, 0.0), 0.5)
-		# Elongated splayed clawing forearms
 		arm_l = add_sphere(root, 0.068, Vector3(-0.24, 0.2, -0.22), skin, Vector3.ONE, 4, 8)
 		add_tapered_limb(arm_l, 0.066, 0.048, 0.52, Vector3(-0.1, -0.02, -0.24), skin, 7, Vector3(PI * 0.46, 0.34, 0.0), false, true)
 		add_wedge(arm_l, Vector3(0.14, 0.06, 0.14), Vector3(-0.18, -0.06, -0.5), blood_mat, Vector3(PI * 0.5, 0.34, 0.0), 0.5)
@@ -781,12 +910,10 @@ static func build_zombie_rig(archetype: String) -> Dictionary:
 		add_wedge(arm_r, Vector3(0.14, 0.06, 0.14), Vector3(0.18, -0.06, -0.5), blood_mat, Vector3(PI * 0.5, -0.34, 0.0), 0.5)
 
 	elif archetype == "brute":
-		# Towering sculpted juggernaut: massive traps/hump, bone spurs, rib arcs, glowing veins, huge fists!
-		var vein_mat := make_cel_material(Color(1.0, 0.28, 0.12), 0.18, Color(1.0, 0.22, 0.08), 1.0, 0.0)
+		var vein_mat := make_cel_material(Color(1.0, 0.18, 0.42), 0.16, Color(1.0, 0.16, 0.45), 1.15, 0.0)
 		vein_mats.append(vein_mat)
-		var metal_chain := make_cel_material(Color(0.28, 0.3, 0.34), 0.45, Color.BLACK, 0.0, 0.014, Color(0.65, 0.7, 0.8), 0.25, 0.8)
+		var metal_chain := make_cel_material(Color(0.28, 0.28, 0.36), 0.42, Color.BLACK, 0.0, 0.014, rim_col, 0.28, 0.8)
 
-		# Heavy hip-pivoted pillar legs w/ chained boots
 		leg_l = add_sphere(root, 0.15, Vector3(-0.22, 0.72, 0.0), pants, Vector3.ONE, 5, 8)
 		add_tapered_limb(leg_l, 0.155, 0.12, 0.62, Vector3(0.0, -0.31, 0.0), pants, 8, Vector3.ZERO, false, false)
 		add_torus(leg_l, 0.095, 0.15, Vector3(0.0, -0.48, 0.0), metal_chain, 8, 4)
@@ -797,38 +924,30 @@ static func build_zombie_rig(archetype: String) -> Dictionary:
 		add_torus(leg_r, 0.095, 0.15, Vector3(0.0, -0.48, 0.0), metal_chain, 8, 4)
 		add_capsule(leg_r, 0.115, 0.28, Vector3(0.0, -0.63, -0.04), metal_chain, 8, 2, Vector3(PI * 0.5, 0.0, 0.0))
 
-		# Massive sculpted trapezoid torso & hunched back
 		torso = add_tapered_limb(root, 0.44, 0.27, 0.78, Vector3(0.0, 1.1, 0.02), cloth, 10, Vector3(0.18, 0.0, 0.0), true, true)
 		torso.scale = Vector3(1.16, 1.0, 0.74)
 		add_sphere(torso, 0.36, Vector3(0.0, 0.24, 0.14), skin, Vector3(1.15, 0.85, 0.9), 6, 10)
-		# Exposed chest cavity & curved rib arcs
 		add_sphere(torso, 0.2, Vector3(0.0, 0.04, -0.27), blood_mat, Vector3(1.0, 0.95, 0.45), 5, 8)
 		for i: int in range(3):
 			add_torus(torso, 0.12, 0.2, Vector3(0.0, 0.16 - float(i) * 0.11, -0.24), bone_mat, 10, 4, Vector3(0.12, 0.0, 0.0))
-		# Heavy chain belt ring
 		add_torus(torso, 0.18, 0.32, Vector3(0.0, -0.28, 0.0), metal_chain, 10, 5)
-		# Giant asymmetric mutated left shoulder deltoid + curved bone spurs
 		var sh_l := add_sphere(torso, 0.28, Vector3(-0.46, 0.28, -0.02), skin, Vector3(1.15, 1.05, 1.05), 6, 10)
-		add_tapered_limb(sh_l, 0.02, 0.075, 0.34, Vector3(-0.14, 0.26, -0.04), bone_mat, 6, Vector3(-0.22, 0.0, 0.48), true, false)
-		add_tapered_limb(sh_l, 0.018, 0.06, 0.26, Vector3(0.04, 0.26, 0.08), bone_mat, 6, Vector3(0.26, 0.0, 0.2), true, false)
+		add_tapered_limb(sh_l, 0.02, 0.075, 0.36, Vector3(-0.14, 0.26, -0.04), bone_mat, 6, Vector3(-0.22, 0.0, 0.48), true, false)
+		add_tapered_limb(sh_l, 0.018, 0.06, 0.28, Vector3(0.04, 0.26, 0.08), bone_mat, 6, Vector3(0.26, 0.0, 0.2), true, false)
 		add_torus(sh_l, 0.18, 0.24, Vector3(0.0, 0.02, 0.0), vein_mat, 10, 4, Vector3(0.3, 0.0, 0.45))
-		# Armored wedge right pauldron
 		add_wedge(torso, Vector3(0.36, 0.26, 0.4), Vector3(0.42, 0.26, 0.0), metal_chain, Vector3(0.0, 0.0, -0.25), 0.35)
-		# Dorsal bone crest spines & glowing fissure veins
 		for i: int in range(3):
 			add_wedge(torso, Vector3(0.12, 0.28, 0.2), Vector3(0.0, 0.32 - float(i) * 0.18, 0.38 - float(i) * 0.04), bone_mat, Vector3(0.65, 0.0, 0.0), 0.5)
 			add_capsule(torso, 0.028, 0.42 - float(i) * 0.07, Vector3(0.0, 0.24 - float(i) * 0.18, 0.36 - float(i) * 0.04), vein_mat, 6, 2, Vector3(0.0, 0.0, PI * 0.5))
 
-		# Sunken brutish head w/ brow wedge, horn crest & lower tusks
 		head = add_sphere(root, 0.2, Vector3(0.0, 1.56, -0.18), skin, Vector3(1.04, 0.96, 1.04), 6, 10)
 		add_sphere(head, 0.044, Vector3(-0.085, 0.04, -0.175), eye_mat, Vector3.ONE, 4, 6)
 		add_sphere(head, 0.044, Vector3(0.085, 0.04, -0.175), eye_mat, Vector3.ONE, 4, 6)
 		add_wedge(head, Vector3(0.34, 0.08, 0.12), Vector3(0.0, 0.095, -0.14), skin, Vector3(PI * 0.5, 0.0, 0.0), 0.5)
-		add_tapered_limb(head, 0.016, 0.055, 0.24, Vector3(-0.14, 0.18, 0.02), bone_mat, 6, Vector3(-0.32, 0.0, 0.45), true, false)
-		add_tapered_limb(head, 0.016, 0.05, 0.2, Vector3(0.14, 0.16, 0.02), bone_mat, 6, Vector3(-0.32, 0.0, -0.4), true, false)
+		add_tapered_limb(head, 0.016, 0.055, 0.26, Vector3(-0.14, 0.18, 0.02), bone_mat, 6, Vector3(-0.32, 0.0, 0.45), true, false)
+		add_tapered_limb(head, 0.016, 0.05, 0.22, Vector3(0.14, 0.16, 0.02), bone_mat, 6, Vector3(-0.32, 0.0, -0.4), true, false)
 		jaw = add_capsule(head, 0.095, 0.26, Vector3(0.0, -0.12, -0.1), bone_mat, 8, 2, Vector3(0.15, 0.0, PI * 0.5))
 
-		# Shoulder-pivoted massive club arms & balled fists
 		arm_l = add_sphere(root, 0.17, Vector3(-0.56, 1.32, -0.02), skin, Vector3.ONE, 5, 8)
 		add_tapered_limb(arm_l, 0.13, 0.105, 0.42, Vector3(-0.04, -0.18, -0.14), skin, 8, Vector3(0.55, 0.0, 0.0), false, true)
 		add_tapered_limb(arm_l, 0.145, 0.11, 0.46, Vector3(-0.06, -0.34, -0.38), skin, 8, Vector3(1.15, 0.0, 0.0), false, false)
@@ -841,15 +960,15 @@ static func build_zombie_rig(archetype: String) -> Dictionary:
 		add_sphere(arm_r, 0.14, Vector3(0.05, -0.4, -0.54), blood_mat, Vector3(1.08, 1.0, 1.1), 5, 8)
 		add_capsule(arm_r, 0.028, 0.34, Vector3(0.05, -0.23, -0.36), vein_mat, 6, 2, Vector3(1.15, 0.0, 0.0))
 
-		var hp_dict: Dictionary = build_world_hp_bar(1.38, Color(0.98, 0.2, 0.14))
+		var hp_dict: Dictionary = build_world_hp_bar(1.38, Color(1.0, 0.2, 0.36))
 		hp_bar_root = hp_dict["root"] as Node3D
 		hp_bar_fill = hp_dict["fill"] as Node3D
 		hp_bar_root.position = Vector3(0.0, 2.08, 0.0)
 		root.add_child(hp_bar_root)
+		_add_dark_aura_wisps(root, 10, 1.9, 0.58)
 
 	elif archetype == "runner":
-		# Lean hunched sprinter anatomy, hip/shoulder pivots, forward head & frayed stripes
-		var stripe_mat := make_cel_material(Color(0.86, 0.8, 0.72), 0.82, Color.BLACK, 0.0, 0.01)
+		var stripe_mat := make_cel_material(Color(0.92, 0.88, 0.92), 0.78, Color.BLACK, 0.0, 0.008)
 		leg_l = add_sphere(root, 0.082, Vector3(-0.125, 0.72, 0.0), pants, Vector3.ONE, 4, 8)
 		add_tapered_limb(leg_l, 0.086, 0.062, 0.36, Vector3(0.0, -0.18, 0.0), pants, 7, Vector3.ZERO, false, true)
 		add_tapered_limb(leg_l, 0.06, 0.046, 0.32, Vector3(0.0, -0.5, 0.0), pants, 7, Vector3.ZERO, false, false)
@@ -866,12 +985,16 @@ static func build_zombie_rig(archetype: String) -> Dictionary:
 		add_capsule(torso, 0.032, 0.5, Vector3(0.18, 0.0, 0.0), stripe_mat, 6, 2)
 		add_sphere(torso, 0.13, Vector3(0.0, 0.1, -0.14), blood_mat, Vector3(1.0, 0.9, 0.45), 4, 6)
 
-		head = add_sphere(root, 0.155, Vector3(0.0, 1.46, -0.28), skin, Vector3(0.92, 1.04, 1.06), 5, 10)
+		head = add_sphere(root, 0.158, Vector3(0.0, 1.46, -0.28), skin, Vector3(0.92, 1.06, 1.04), 5, 10)
 		head.rotation = Vector3(-0.22, rng.randf_range(-0.12, 0.12), 0.0)
 		add_sphere(head, 0.036, Vector3(-0.068, 0.03, -0.135), eye_mat, Vector3.ONE, 4, 6)
 		add_sphere(head, 0.036, Vector3(0.068, 0.03, -0.135), eye_mat, Vector3.ONE, 4, 6)
 		jaw = add_wedge(head, Vector3(0.17, 0.08, 0.12), Vector3(0.0, -0.11, -0.1), blood_mat, Vector3(0.32, 0.0, 0.0), 0.5)
+		# Jagged swept-back anime hair spikes + frayed headband
 		add_torus(head, 0.115, 0.165, Vector3(0.0, 0.085, 0.0), cloth, 10, 4)
+		add_wedge(head, Vector3(0.12, 0.24, 0.12), Vector3(0.0, 0.14, 0.15), z_hair_mat, Vector3(-1.0, 0.0, 0.0), 0.5)
+		add_wedge(head, Vector3(0.09, 0.2, 0.1), Vector3(-0.1, 0.12, 0.13), z_hair_mat, Vector3(-1.0, -0.35, 0.2), 0.4)
+		add_wedge(head, Vector3(0.09, 0.2, 0.1), Vector3(0.1, 0.12, 0.13), z_hair_mat, Vector3(-1.0, 0.35, -0.2), 0.6)
 
 		arm_l = add_sphere(root, 0.066, Vector3(-0.24, 1.24, -0.18), skin, Vector3.ONE, 4, 8)
 		add_tapered_limb(arm_l, 0.062, 0.044, 0.6, Vector3(-0.02, -0.08, -0.28), skin, 7, Vector3(1.36, -0.12, 0.0), false, true)
@@ -880,14 +1003,14 @@ static func build_zombie_rig(archetype: String) -> Dictionary:
 		arm_r = add_sphere(root, 0.066, Vector3(0.24, 1.24, -0.18), skin, Vector3.ONE, 4, 8)
 		add_tapered_limb(arm_r, 0.062, 0.044, 0.6, Vector3(0.02, -0.08, -0.28), skin, 7, Vector3(1.36, 0.12, 0.0), false, true)
 		add_wedge(arm_r, Vector3(0.11, 0.06, 0.14), Vector3(0.06, -0.16, -0.58), blood_mat, Vector3(1.36, 0.12, 0.0), 0.5)
+		_add_dark_aura_wisps(root, 6, 1.45, 0.36)
 
 	elif archetype == "riot":
-		var armor := make_cel_material(Color(0.11, 0.14, 0.19), 0.36, Color.BLACK, 0.0, 0.02, Color(0.45, 0.65, 0.9), 0.35, 0.65)
-		var armor_trim := make_cel_material(Color(0.56, 0.62, 0.68), 0.32, Color.BLACK, 0.0, 0.014, Color(0.8, 0.88, 1.0), 0.35, 0.82)
-		var visor := make_cel_material(Color(0.34, 0.64, 0.84), 0.14, Color(0.18, 0.45, 0.65), 0.55, 0.01)
-		var caution := make_cel_material(Color(0.92, 0.72, 0.18), 0.58, Color.BLACK, 0.0, 0.008)
+		var armor := make_cel_material(Color(0.11, 0.14, 0.22), 0.36, Color.BLACK, 0.0, 0.02, rim_col, 0.38, 0.65)
+		var armor_trim := make_cel_material(Color(0.58, 0.62, 0.72), 0.32, Color.BLACK, 0.0, 0.014, Color(0.84, 0.88, 1.0), 0.35, 0.82)
+		var visor := make_cel_material(Color(0.32, 0.66, 0.92), 0.14, Color(0.18, 0.48, 0.72), 0.55, 0.01)
+		var caution := make_cel_material(Color(0.95, 0.76, 0.2), 0.55, Color.BLACK, 0.0, 0.008)
 
-		# Hip-pivoted armored legs w/ dome knee guards & shin shells
 		leg_l = add_sphere(root, 0.1, Vector3(-0.145, 0.72, 0.0), pants, Vector3.ONE, 4, 8)
 		add_tapered_limb(leg_l, 0.105, 0.084, 0.35, Vector3(0.0, -0.175, 0.0), pants, 8, Vector3.ZERO, false, true)
 		add_tapered_limb(leg_l, 0.082, 0.072, 0.3, Vector3(0.0, -0.49, 0.0), pants, 8, Vector3.ZERO, false, false)
@@ -904,14 +1027,12 @@ static func build_zombie_rig(archetype: String) -> Dictionary:
 
 		torso = add_tapered_limb(root, 0.29, 0.22, 0.62, Vector3(0.0, 1.04, 0.0), cloth, 10, Vector3.ZERO, true, true)
 		torso.scale = Vector3(1.12, 1.0, 0.82)
-		# Heavy sculpted armor plate + caution band + angled wedge pauldrons
 		add_capsule(torso, 0.25, 0.46, Vector3.ZERO, armor, 10, 2).scale = Vector3(1.06, 1.0, 0.94)
 		add_box(torso, Vector3(0.4, 0.07, 0.045), Vector3(0.0, 0.1, -0.23), caution)
 		add_wedge(torso, Vector3(0.24, 0.17, 0.34), Vector3(-0.32, 0.22, 0.0), armor, Vector3(0.0, 0.0, 0.22), 0.35)
 		add_wedge(torso, Vector3(0.24, 0.17, 0.34), Vector3(0.32, 0.22, 0.0), armor, Vector3(0.0, 0.0, -0.22), 0.65)
 		add_torus(torso, 0.18, 0.26, Vector3(0.0, -0.24, 0.0), armor_trim, 10, 4)
 
-		# Head + rounded ballistic dome helmet + curved visor leaving glowing eye gap
 		head = add_sphere(root, 0.165, Vector3(0.0, 1.54, -0.04), skin, Vector3(0.98, 1.04, 1.02), 5, 10)
 		add_sphere(head, 0.036, Vector3(-0.07, 0.025, -0.148), eye_mat, Vector3.ONE, 4, 6)
 		add_sphere(head, 0.036, Vector3(0.07, 0.025, -0.148), eye_mat, Vector3.ONE, 4, 6)
@@ -919,13 +1040,11 @@ static func build_zombie_rig(archetype: String) -> Dictionary:
 		add_cyl(head, 0.195, 0.195, 0.11, Vector3(0.0, 0.085, -0.03), visor, 12)
 		add_torus(head, 0.16, 0.21, Vector3(0.0, -0.04, -0.01), armor_trim, 10, 4)
 
-		# Shoulder-pivoted arms
 		arm_l = add_sphere(root, 0.088, Vector3(-0.34, 1.24, -0.04), cloth, Vector3.ONE, 4, 8)
 		add_tapered_limb(arm_l, 0.082, 0.068, 0.52, Vector3(0.02, -0.08, -0.24), cloth, 8, Vector3(1.22, -0.1, 0.0), false, true)
 		arm_r = add_sphere(root, 0.088, Vector3(0.34, 1.24, -0.04), cloth, Vector3.ONE, 4, 8)
 		add_tapered_limb(arm_r, 0.082, 0.068, 0.52, Vector3(-0.02, -0.08, -0.24), cloth, 8, Vector3(1.22, 0.1, 0.0), false, true)
 
-		# Curved-top ballistic riot shield on left arm w/ metallic frame, viewport & caution bar
 		shield = add_box(root, Vector3(0.48, 0.86, 0.085), Vector3(-0.28, 0.92, -0.46), armor)
 		add_cyl(shield, 0.24, 0.24, 0.088, Vector3(0.0, 0.43, 0.0), armor, 12, Vector3(PI * 0.5, 0.0, 0.0))
 		add_box(shield, Vector3(0.52, 0.06, 0.1), Vector3(0.0, -0.43, 0.0), armor_trim)
@@ -934,14 +1053,15 @@ static func build_zombie_rig(archetype: String) -> Dictionary:
 		add_capsule(shield, 0.072, 0.34, Vector3(0.0, 0.25, 0.0), visor, 8, 2, Vector3(0.0, 0.0, PI * 0.5))
 		add_box(shield, Vector3(0.36, 0.09, 0.095), Vector3(0.0, -0.08, 0.0), caution)
 
-		var hp_dict: Dictionary = build_world_hp_bar(1.02, Color(0.98, 0.74, 0.2))
+		var hp_dict: Dictionary = build_world_hp_bar(1.02, Color(0.98, 0.74, 0.22))
 		hp_bar_root = hp_dict["root"] as Node3D
 		hp_bar_fill = hp_dict["fill"] as Node3D
 		hp_bar_root.position = Vector3(0.0, 2.08, 0.0)
 		root.add_child(hp_bar_root)
+		_add_dark_aura_wisps(root, 6, 1.7, 0.44)
 
 	else:
-		# "shambler": hunched organic civilian silhouettes, hip/shoulder pivots, tattered hem wedges
+		# "shambler": Japanese school/office/civilian silhouettes, jagged anime hair, lavender skin
 		var tilt_z: float = rng.randf_range(-0.18, 0.18)
 		var l_reach: float = rng.randf_range(0.52, 0.62)
 		var r_reach: float = rng.randf_range(0.46, 0.58)
@@ -957,18 +1077,21 @@ static func build_zombie_rig(archetype: String) -> Dictionary:
 
 		torso = add_tapered_limb(root, 0.24, 0.18, 0.62, Vector3(0.0, 1.03, 0.0), cloth, 8, Vector3(rng.randf_range(0.08, 0.24), 0.0, tilt_z * 0.4), true, true)
 		torso.scale = Vector3(1.1, 1.0, 0.74)
-		# Torn coat/shirt hem wedges + bloodied patch
 		add_wedge(torso, Vector3(0.24, 0.22, 0.18), Vector3(-0.1, -0.34, 0.04), cloth, Vector3(PI, 0.0, -0.18), 0.35)
 		add_sphere(torso, 0.11, Vector3(0.08, 0.08, -0.16), blood_mat, Vector3(1.0, 0.9, 0.4), 4, 6)
+		# School/office tie or scarf accent on half of shamblers
+		if rng.randf() < 0.55:
+			add_wedge(torso, Vector3(0.08, 0.26, 0.04), Vector3(0.0, 0.08, -0.22), tie_mat, Vector3(PI, 0.0, 0.12), 0.5)
 
-		head = add_sphere(root, 0.165, Vector3(0.0, 1.52, -0.09), skin, Vector3(0.95, 1.06, 1.02), 5, 10)
+		head = add_sphere(root, 0.17, Vector3(0.0, 1.52, -0.09), skin, Vector3(0.95, 1.06, 1.02), 5, 10)
 		head.rotation = Vector3(rng.randf_range(-0.08, 0.16), rng.randf_range(-0.2, 0.2), tilt_z)
-		add_sphere(head, 0.036, Vector3(-0.072, 0.03, -0.145), eye_mat, Vector3.ONE, 4, 6)
-		add_sphere(head, 0.036, Vector3(0.072, 0.03, -0.145), eye_mat, Vector3.ONE, 4, 6)
+		add_sphere(head, 0.038, Vector3(-0.072, 0.03, -0.148), eye_mat, Vector3.ONE, 4, 6)
+		add_sphere(head, 0.038, Vector3(0.072, 0.03, -0.148), eye_mat, Vector3.ONE, 4, 6)
 		jaw = add_capsule(head, 0.055, 0.15, Vector3(0.0, -0.11, -0.1), blood_mat, 6, 2, Vector3(0.18, 0.0, PI * 0.5))
-		if rng.randf() < 0.58:
-			var hair_mat := make_cel_material(Color(0.18, 0.14, 0.12), 0.88, Color.BLACK, 0.0, 0.012)
-			add_sphere(head, 0.168, Vector3(0.0, 0.06, 0.035), hair_mat, Vector3(1.0, 0.65, 1.0), 4, 8)
+		# Messy jagged anime hair on shamblers
+		add_sphere(head, 0.176, Vector3(0.0, 0.06, 0.03), z_hair_mat, Vector3(1.02, 0.76, 1.02), 4, 8)
+		add_wedge(head, Vector3(0.09, 0.18, 0.08), Vector3(-0.06, 0.12, -0.14), z_hair_mat, Vector3(PI + 0.3, -0.2, 0.25), 0.4)
+		add_wedge(head, Vector3(0.1, 0.19, 0.1), Vector3(0.08, 0.1, 0.16), z_hair_mat, Vector3(-1.05, 0.25, -0.2), 0.5)
 
 		arm_l = add_sphere(root, 0.074, Vector3(-0.28, 1.25, -0.02), cloth, Vector3.ONE, 4, 8)
 		add_tapered_limb(arm_l, 0.07, 0.048, l_reach, Vector3(-0.02, -0.08, -l_reach * 0.44), skin, 7, Vector3(rng.randf_range(1.22, 1.48), 0.0, 0.0), false, true)
@@ -1317,24 +1440,24 @@ static func build_water_tower() -> Node3D:
 
 static func build_billboard(variant: int = 0) -> Node3D:
 	var root := Node3D.new()
-	var steel := make_cel_material(Color(0.22, 0.24, 0.27), 0.65, Color.BLACK, 0.0, 0.022)
-	var board_palettes: Array[Color] = [
-		Color(0.82, 0.36, 0.2),
-		Color(0.22, 0.44, 0.56),
-		Color(0.76, 0.62, 0.22),
-	]
-	var face_col: Color = board_palettes[absi(variant) % board_palettes.size()]
-	var face := make_cel_material(face_col, 0.82, Color.BLACK, 0.0, 0.02)
-	var accent := make_cel_material(Color(0.92, 0.9, 0.84), 0.78, Color.BLACK, 0.0, 0.01)
-	var lamp := make_cel_material(Color(1.0, 0.86, 0.55), 0.1, Color(1.0, 0.82, 0.45), 1.2, 0.0)
+	var steel := make_cel_material(Color(0.22, 0.22, 0.28), 0.65, Color.BLACK, 0.0, 0.02)
+	var lamp := make_cel_material(Color(1.0, 0.86, 0.58), 0.1, Color(1.0, 0.82, 0.45), 1.05, 0.0)
+	var tex: Texture2D = _load_tex(TEX_BILLBOARD_TOKYO)
 
 	add_tapered_limb(root, 0.2, 0.26, 6.2, Vector3(-2.4, 3.1, 0.0), steel, 8, Vector3.ZERO, false, false)
 	add_tapered_limb(root, 0.2, 0.26, 6.2, Vector3(2.4, 3.1, 0.0), steel, 8, Vector3.ZERO, false, false)
 	add_box(root, Vector3(8.0, 0.2, 1.1), Vector3(0.0, 5.15, 0.55), steel)
 	add_box(root, Vector3(8.4, 3.6, 0.32), Vector3(0.0, 7.05, 0.0), steel)
-	add_box(root, Vector3(7.9, 3.1, 0.38), Vector3(0.0, 7.05, 0.04), face)
-	add_box(root, Vector3(5.0, 0.72, 0.42), Vector3(-0.8, 7.45, 0.06), accent)
-	add_box(root, Vector3(3.4, 0.38, 0.42), Vector3(-1.6, 6.55, 0.06), accent)
+	if tex != null:
+		var face_mat := StandardMaterial3D.new()
+		face_mat.albedo_texture = tex
+		face_mat.roughness = 0.72
+		add_textured_quad(root, Vector2(7.9, 3.2), Vector3(0.0, 7.05, 0.18), face_mat)
+		add_textured_quad(root, Vector2(7.9, 3.2), Vector3(0.0, 7.05, -0.18), face_mat, Vector3(0.0, PI, 0.0))
+	else:
+		var board_palettes: Array[Color] = [Color(0.86, 0.36, 0.24), Color(0.24, 0.48, 0.62), Color(0.82, 0.66, 0.26)]
+		var face := make_cel_material(board_palettes[absi(variant) % board_palettes.size()], 0.8, Color.BLACK, 0.0, 0.02)
+		add_box(root, Vector3(7.9, 3.1, 0.38), Vector3(0.0, 7.05, 0.04), face)
 	for lx: float in [-2.6, 0.0, 2.6]:
 		add_sphere(root, 0.16, Vector3(lx, 5.2, 0.92), lamp, Vector3(1.1, 0.5, 1.4), 4, 6)
 	return root
@@ -1342,8 +1465,8 @@ static func build_billboard(variant: int = 0) -> Node3D:
 
 static func build_ac_unit() -> Node3D:
 	var root := Node3D.new()
-	var body := make_cel_material(Color(0.58, 0.6, 0.62), 0.76, Color.BLACK, 0.0, 0.018)
-	var vent := make_cel_material(Color(0.16, 0.18, 0.2), 0.85, Color.BLACK, 0.0, 0.01)
+	var body := make_cel_material(Color(0.62, 0.63, 0.66), 0.74, Color.BLACK, 0.0, 0.018)
+	var vent := make_cel_material(Color(0.18, 0.18, 0.24), 0.85, Color.BLACK, 0.0, 0.01)
 	add_box(root, Vector3(1.48, 0.88, 1.18), Vector3(0.0, 0.46, 0.0), body)
 	add_torus(root, 0.32, 0.44, Vector3(-0.22, 0.92, 0.0), vent, 10, 4)
 	add_cyl(root, 0.34, 0.34, 0.05, Vector3(-0.22, 0.9, 0.0), vent, 10)
@@ -1354,9 +1477,9 @@ static func build_ac_unit() -> Node3D:
 
 static func build_traffic_cone() -> Node3D:
 	var root := Node3D.new()
-	var orange := make_cel_material(Color(0.96, 0.4, 0.12), 0.62, Color.BLACK, 0.0, 0.014)
-	var white := make_cel_material(Color(0.92, 0.92, 0.92), 0.45, Color(0.85, 0.85, 0.85), 0.25, 0.0)
-	var base := make_cel_material(Color(0.12, 0.12, 0.14), 0.9, Color.BLACK, 0.0, 0.012)
+	var orange := make_cel_material(Color(0.96, 0.4, 0.14), 0.62, Color.BLACK, 0.0, 0.014)
+	var white := make_cel_material(Color(0.94, 0.92, 0.9), 0.45, Color(0.85, 0.85, 0.85), 0.22, 0.0)
+	var base := make_cel_material(Color(0.14, 0.12, 0.16), 0.9, Color.BLACK, 0.0, 0.012)
 	add_box(root, Vector3(0.48, 0.06, 0.48), Vector3(0.0, 0.03, 0.0), base)
 	add_tapered_limb(root, 0.045, 0.18, 0.62, Vector3(0.0, 0.36, 0.0), orange, 10, Vector3.ZERO, true, false)
 	add_cyl(root, 0.112, 0.138, 0.11, Vector3(0.0, 0.4, 0.0), white, 10)
@@ -1366,7 +1489,7 @@ static func build_traffic_cone() -> Node3D:
 static func build_shop_awning(width: float = 5.0, color: Color = Color(0.72, 0.22, 0.18)) -> Node3D:
 	var root := Node3D.new()
 	var main_mat := make_cel_material(color, 0.82, Color.BLACK, 0.0, 0.018)
-	var stripe_mat := make_cel_material(Color(0.9, 0.86, 0.78), 0.85, Color.BLACK, 0.0, 0.01)
+	var stripe_mat := make_cel_material(Color(0.94, 0.9, 0.84), 0.84, Color.BLACK, 0.0, 0.01)
 	add_box(root, Vector3(width, 0.16, 1.55), Vector3(0.0, 0.0, 0.75), main_mat, Vector3(0.32, 0.0, 0.0))
 	add_capsule(root, 0.085, width, Vector3(0.0, -0.24, 1.48), main_mat, 6, 2, Vector3(0.0, 0.0, PI * 0.5))
 	var stripe_count: int = maxi(2, int(width / 1.1))
@@ -1396,40 +1519,300 @@ static func build_oil_drum(color: Color = Color(0.68, 0.22, 0.18), tipped: bool 
 
 
 # ---------------------------------------------------------------------------
-# Buildings & Landmarks (preserving v0.2.0 facade textures & pylon at x=-13.2!)
+# Style 4 Overgrown Sunset Tokyo Props (new static helpers for @world!)
+# ---------------------------------------------------------------------------
+
+static func build_recycling_bins() -> Node3D:
+	## Iconic Japanese triple street recycling bins (burnable, PET bottles, cans).
+	var root := Node3D.new()
+	var frame := make_cel_material(Color(0.84, 0.84, 0.86), 0.72, Color.BLACK, 0.0, 0.016)
+	var dark := make_cel_material(Color(0.18, 0.16, 0.22), 0.8, Color.BLACK, 0.0, 0.01)
+	var accents: Array[Color] = [Color(0.86, 0.28, 0.24), Color(0.22, 0.56, 0.88), Color(0.24, 0.72, 0.46)]
+	for i: int in range(3):
+		var bx: float = (float(i) - 1.0) * 0.56
+		var ac := make_cel_material(accents[i], 0.65, Color.BLACK, 0.0, 0.012)
+		add_box(root, Vector3(0.48, 0.94, 0.44), Vector3(bx, 0.47, 0.0), frame, Vector3.ZERO, i == 1)
+		add_box(root, Vector3(0.5, 0.14, 0.46), Vector3(bx, 0.96, 0.0), ac)
+		add_box(root, Vector3(0.32, 0.1, 0.06), Vector3(bx, 0.78, 0.22), dark)
+		add_box(root, Vector3(0.3, 0.22, 0.03), Vector3(bx, 0.46, 0.225), ac)
+	return root
+
+
+static func build_vending_machine(variant: int = 0) -> Node3D:
+	## Illuminated Japanese drink vending machine (variant 0=red, 1=blue).
+	var root := Node3D.new()
+	var is_blue: bool = (absi(variant) % 2) == 1
+	var body_col: Color = Color(0.2, 0.48, 0.82) if is_blue else Color(0.82, 0.22, 0.24)
+	var body_mat := make_cel_material(body_col, 0.52, Color.BLACK, 0.0, 0.018, Color(1.0, 0.86, 0.8), 0.28)
+	var trim_mat := make_cel_material(Color(0.18, 0.17, 0.22), 0.72, Color.BLACK, 0.0, 0.012)
+	var front_tex: Texture2D = _load_tex(TEX_VENDING_BLUE if is_blue else TEX_VENDING_RED)
+
+	add_box(root, Vector3(1.12, 2.02, 0.78), Vector3(0.0, 1.01, 0.0), body_mat, Vector3.ZERO, true)
+	add_box(root, Vector3(1.18, 0.12, 0.84), Vector3(0.0, 2.06, 0.02), trim_mat)
+	add_box(root, Vector3(0.96, 0.22, 0.1), Vector3(0.0, 0.34, 0.39), trim_mat)
+	if front_tex != null:
+		var front_mat := StandardMaterial3D.new()
+		front_mat.albedo_texture = front_tex
+		front_mat.roughness = 0.28
+		front_mat.emission_enabled = true
+		front_mat.emission_texture = front_tex
+		front_mat.emission_energy_multiplier = 0.62
+		add_textured_quad(root, Vector2(1.06, 1.94), Vector3(0.0, 1.02, 0.405), front_mat)
+	else:
+		var glow := make_cel_material(Color(0.96, 0.94, 0.88), 0.2, Color(0.96, 0.9, 0.8), 0.85, 0.0)
+		add_box(root, Vector3(0.92, 0.96, 0.05), Vector3(0.0, 1.32, 0.39), glow)
+	return root
+
+
+static func build_konbini() -> Node3D:
+	## Iconic Japanese convenience store facing +Z with striped canopy, painted storefront & bins.
+	var root := Node3D.new()
+	var wall := make_cel_material(Color(0.75, 0.73, 0.72), 0.82, Color.BLACK, 0.0, 0.022)
+	var green := make_cel_material(Color(0.12, 0.58, 0.36), 0.58, Color(0.1, 0.5, 0.3), 0.24, 0.016)
+	var orange := make_cel_material(Color(0.9, 0.44, 0.16), 0.58, Color(0.86, 0.4, 0.12), 0.28, 0.012)
+	var roof_mat := make_cel_material(Color(0.3, 0.29, 0.36), 0.84, Color.BLACK, 0.0, 0.018)
+	var metal := make_cel_material(Color(0.26, 0.26, 0.33), 0.65, Color.BLACK, 0.0, 0.016)
+	var k_tex: Texture2D = _load_tex(TEX_KONBINI)
+
+	# Main shop block + side trim bands so flank walls stay richly readable
+	add_box(root, Vector3(11.6, 4.4, 8.2), Vector3(0.0, 2.2, 0.0), wall, Vector3.ZERO, true)
+	add_box(root, Vector3(12.0, 0.36, 8.6), Vector3(0.0, 4.5, 0.0), roof_mat)
+	add_box(root, Vector3(11.72, 0.22, 8.32), Vector3(0.0, 3.48, 0.0), green)
+	add_box(root, Vector3(11.72, 0.14, 8.32), Vector3(0.0, 3.74, 0.0), orange)
+	add_box(root, Vector3(11.72, 0.32, 8.32), Vector3(0.0, 0.18, 0.0), roof_mat)
+	# Iconic Konbini striped overhanging canopy fascia
+	add_box(root, Vector3(12.4, 0.95, 1.9), Vector3(0.0, 3.85, 4.65), wall)
+	add_box(root, Vector3(12.5, 0.3, 1.96), Vector3(0.0, 4.2, 4.65), green)
+	add_box(root, Vector3(12.5, 0.22, 1.96), Vector3(0.0, 3.92, 4.65), orange)
+	add_box(root, Vector3(12.5, 0.22, 1.96), Vector3(0.0, 3.48, 4.65), green)
+
+	# Crisp painted Konbini storefront quad facing +Z
+	if k_tex != null:
+		var k_mat := StandardMaterial3D.new()
+		k_mat.albedo_texture = k_tex
+		k_mat.roughness = 0.44
+		k_mat.emission_enabled = true
+		k_mat.emission_texture = k_tex
+		k_mat.emission_energy_multiplier = 0.42
+		add_textured_quad(root, Vector2(11.2, 3.4), Vector3(0.0, 1.72, 4.13), k_mat)
+	else:
+		var win_glow := make_cel_material(Color(1.0, 0.92, 0.72), 0.2, Color(1.0, 0.86, 0.56), 0.75, 0.0)
+		add_box(root, Vector3(9.6, 2.4, 0.14), Vector3(0.0, 1.55, 4.12), win_glow)
+
+	# Side shutter windows & rooftop AC units
+	var ac1 := build_ac_unit()
+	ac1.position = Vector3(-3.2, 4.68, -1.5)
+	root.add_child(ac1)
+	var ac2 := build_ac_unit()
+	ac2.position = Vector3(2.4, 4.68, -2.1)
+	root.add_child(ac2)
+	add_box(root, Vector3(0.18, 2.1, 3.2), Vector3(-5.82, 1.85, 1.0), metal)
+	add_box(root, Vector3(0.18, 2.0, 2.8), Vector3(5.82, 1.9, 0.6), metal)
+	add_cyl(root, 0.07, 0.07, 4.3, Vector3(5.86, 2.15, -3.4), roof_mat, 6)
+
+	# Sidewalk recycling bins + warm entrance light
+	var bins := build_recycling_bins()
+	bins.position = Vector3(4.3, 0.0, 4.65)
+	root.add_child(bins)
+	var vm := build_vending_machine(0)
+	vm.position = Vector3(-4.5, 0.0, 4.65)
+	root.add_child(vm)
+
+	var kl := OmniLight3D.new()
+	kl.light_color = Color(1.0, 0.9, 0.72)
+	kl.light_energy = 2.8
+	kl.omni_range = 15.0
+	kl.position = Vector3(0.0, 3.2, 6.2)
+	root.add_child(kl)
+	return root
+
+
+static func build_sakura_tree(seed_val: int = 0) -> Node3D:
+	## Lush blooming Japanese cherry-blossom tree using sakura_foliage.gdshader + sakura_canopy.png!
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_val * 6173 + 2917
+	var root := Node3D.new()
+
+	var bark_mat := make_textured_cel_material(TEX_SAKURA_BARK, Color(0.28, 0.19, 0.22), 0.92, 0.018, Vector2(1.0, 2.0))
+	var core_pink := make_sakura_foliage_material(false, false)
+	var core_blush := make_sakura_foliage_material(false, true)
+	var card_mat := make_sakura_foliage_material(true, true)
+
+	var h: float = rng.randf_range(4.6, 6.2)
+	var lean_x: float = rng.randf_range(-0.22, 0.22)
+	var lean_z: float = rng.randf_range(-0.18, 0.18)
+
+	# Curved gnarled plum trunk + root flares
+	add_tapered_limb(root, 0.26, 0.44, h * 0.56, Vector3(lean_x * 0.3, h * 0.28, lean_z * 0.3), bark_mat, 8, Vector3(lean_z * 0.25, 0.0, -lean_x * 0.25), true, false)
+	add_tapered_limb(root, 0.16, 0.26, h * 0.48, Vector3(lean_x * 0.72, h * 0.68, lean_z * 0.72), bark_mat, 8, Vector3(lean_z * 0.42, 0.0, -lean_x * 0.42), true, false)
+	for ri: int in range(3):
+		var ra: float = (TAU / 3.0) * float(ri) + rng.randf_range(-0.3, 0.3)
+		add_wedge(root, Vector3(0.26, 0.68, 0.56), Vector3(sin(ra) * 0.38, 0.3, cos(ra) * 0.38), bark_mat, Vector3(0.0, ra, 0.0), 0.14)
+
+	# Organic forked branches cradling layered cloud-pink blossom clusters
+	var b_count: int = 4
+	for i: int in range(b_count):
+		var a: float = (TAU / float(b_count)) * float(i) + rng.randf_range(-0.38, 0.38)
+		var blen: float = rng.randf_range(2.2, 3.2)
+		var tilt: float = rng.randf_range(0.75, 1.08)
+		var base_y: float = h * rng.randf_range(0.62, 0.84)
+		var bx: float = lean_x * 0.65 + sin(a) * blen * 0.36
+		var by: float = base_y + cos(tilt) * blen * 0.36
+		var bz: float = lean_z * 0.65 + cos(a) * blen * 0.36
+		add_tapered_limb(root, 0.055, 0.14, blen, Vector3(bx, by, bz), bark_mat, 6, Vector3(tilt * cos(a), 0.0, -tilt * sin(a)), true, false)
+
+		var tip := Vector3(lean_x * 0.65 + sin(a) * blen * 0.74, base_y + cos(tilt) * blen * 0.74 + 0.35, lean_z * 0.65 + cos(a) * blen * 0.74)
+		var pm: Material = core_blush if (i % 2 == 0) else core_pink
+		var cr: float = rng.randf_range(1.65, 2.35)
+		add_sphere(root, cr, tip, pm, Vector3(1.22, 0.62, 1.15), 5, 8)
+		# Overlapping feathery alpha-cutout blossom cards around canopy edge
+		add_textured_quad(root, Vector2(cr * 2.1, cr * 1.55), tip + Vector3(0.0, 0.35, 0.0), card_mat, Vector3(-0.22, a, rng.randf_range(-0.18, 0.18)))
+		add_textured_quad(root, Vector2(cr * 1.85, cr * 1.45), tip + Vector3(sin(a) * 0.6, 0.1, cos(a) * 0.6), card_mat, Vector3(0.18, a + PI * 0.45, 0.0))
+
+	# Lush crown cap
+	var crown := Vector3(lean_x * 0.8, h + 0.45, lean_z * 0.8)
+	add_sphere(root, rng.randf_range(2.2, 2.75), crown, core_blush, Vector3(1.32, 0.66, 1.24), 5, 10)
+	add_textured_quad(root, Vector2(4.8, 3.6), crown + Vector3(0.0, 0.55, 0.0), card_mat, Vector3(-0.28, rng.randf() * PI, 0.0))
+	add_textured_quad(root, Vector2(4.4, 3.2), crown + Vector3(0.0, 0.35, 0.0), card_mat, Vector3(0.24, rng.randf() * PI + 1.2, 0.0))
+	return root
+
+
+static func build_city_bus() -> Node3D:
+	## Abandoned weathered cream-teal Japanese city bus (length along Z) for iconic street cover!
+	var root := Node3D.new()
+	var cream := make_cel_material(Color(0.84, 0.81, 0.72), 0.74, Color.BLACK, 0.0, 0.02)
+	var teal := make_cel_material(Color(0.2, 0.48, 0.48), 0.7, Color.BLACK, 0.0, 0.018)
+	var trim := make_cel_material(Color(0.18, 0.18, 0.24), 0.68, Color.BLACK, 0.0, 0.014)
+	var rim := make_cel_material(Color(0.62, 0.64, 0.68), 0.36, Color.BLACK, 0.0, 0.01, Color(0.85, 0.88, 0.95), 0.3, 0.7)
+	var glass := make_cel_material(Color(0.16, 0.24, 0.34), 0.16, Color(0.92, 0.66, 0.42), 0.2, 0.01)
+	var tire := make_cel_material(Color(0.11, 0.1, 0.13), 0.92, Color.BLACK, 0.0, 0.014)
+	var dest_glow := make_cel_material(Color(1.0, 0.72, 0.26), 0.2, Color(1.0, 0.65, 0.22), 0.75, 0.0)
+	var side_tex: Texture2D = _load_tex(TEX_BUS_SIDE)
+
+	# Main hull + teal lower band + collision
+	add_box(root, Vector3(2.48, 2.55, 8.6), Vector3(0.0, 1.72, 0.0), cream, Vector3.ZERO, true)
+	add_box(root, Vector3(2.52, 0.76, 8.64), Vector3(0.0, 0.92, 0.0), teal)
+	add_capsule(root, 0.14, 8.5, Vector3(-1.14, 2.98, 0.0), cream, 6, 2, Vector3(PI * 0.5, 0.0, 0.0))
+	add_capsule(root, 0.14, 8.5, Vector3(1.14, 2.98, 0.0), cream, 6, 2, Vector3(PI * 0.5, 0.0, 0.0))
+
+	# Crisp painted side window row textures (facing +/-X)
+	if side_tex != null:
+		var smat := StandardMaterial3D.new()
+		smat.albedo_texture = side_tex
+		smat.roughness = 0.56
+		add_textured_quad(root, Vector2(8.4, 2.38), Vector3(1.27, 1.72, 0.0), smat, Vector3(0.0, PI * 0.5, 0.0))
+		add_textured_quad(root, Vector2(8.4, 2.38), Vector3(-1.27, 1.72, 0.0), smat, Vector3(0.0, -PI * 0.5, 0.0))
+	else:
+		add_box(root, Vector3(2.54, 0.88, 7.6), Vector3(0.0, 2.15, 0.0), glass)
+
+	# Sloped front windshield, LED destination sign & rear window
+	add_box(root, Vector3(2.26, 1.15, 0.12), Vector3(0.0, 1.98, -4.32), glass)
+	add_box(root, Vector3(1.6, 0.24, 0.08), Vector3(0.0, 2.74, -4.32), dest_glow)
+	add_box(root, Vector3(2.1, 0.88, 0.12), Vector3(0.0, 2.1, 4.32), glass)
+	add_capsule(root, 0.14, 2.54, Vector3(0.0, 0.56, -4.36), trim, 8, 2, Vector3(0.0, 0.0, PI * 0.5))
+	add_capsule(root, 0.14, 2.54, Vector3(0.0, 0.56, 4.36), trim, 8, 2, Vector3(0.0, 0.0, PI * 0.5))
+	# Rooftop AC pods
+	var ac1 := build_ac_unit()
+	ac1.scale = Vector3(0.95, 0.65, 1.3)
+	ac1.position = Vector3(0.0, 3.0, -1.6)
+	root.add_child(ac1)
+	var ac2 := build_ac_unit()
+	ac2.scale = Vector3(0.95, 0.65, 1.3)
+	ac2.position = Vector3(0.0, 3.0, 1.9)
+	root.add_child(ac2)
+	# 4 heavy wheels w/ hubs
+	for wx: float in [-1.24, 1.24]:
+		for wz: float in [-2.65, 2.55]:
+			add_cyl(root, 0.48, 0.48, 0.36, Vector3(wx, 0.48, wz), tire, 12, Vector3(0.0, 0.0, PI * 0.5))
+			add_cyl(root, 0.24, 0.24, 0.38, Vector3(wx, 0.48, wz), rim, 8, Vector3(0.0, 0.0, PI * 0.5))
+	return root
+
+
+static func build_utility_pole() -> Node3D:
+	## Iconic Japanese concrete utility pole (~9.4m) with twin cross-arms (y=8.2, 8.9), transformer & insulators.
+	var root := Node3D.new()
+	var conc := make_cel_material(Color(0.56, 0.55, 0.58), 0.9, Color.BLACK, 0.0, 0.018)
+	var steel := make_cel_material(Color(0.24, 0.24, 0.3), 0.65, Color.BLACK, 0.0, 0.012)
+	var ceramic := make_cel_material(Color(0.88, 0.88, 0.92), 0.45, Color.BLACK, 0.0, 0.0)
+	var hazard := make_cel_material(Color(0.92, 0.72, 0.16), 0.65, Color.BLACK, 0.0, 0.0)
+
+	add_tapered_limb(root, 0.14, 0.24, 9.4, Vector3(0.0, 4.7, 0.0), conc, 8, Vector3.ZERO, true, false)
+	add_cyl(root, 0.228, 0.236, 0.55, Vector3(0.0, 1.35, 0.0), hazard, 8)
+	# Twin steel cross-arms & white ceramic insulators (y=8.2 & 8.9 for drooping power wires)
+	for ay: float in [8.2, 8.9]:
+		add_box(root, Vector3(2.8, 0.12, 0.12), Vector3(0.0, ay, 0.0), steel)
+		for ix: float in [-1.18, 0.0, 1.18]:
+			add_cyl(root, 0.055, 0.075, 0.16, Vector3(ix, ay + 0.13, 0.0), ceramic, 6)
+	# Diagonal brace struts
+	add_box(root, Vector3(0.06, 0.06, 0.95), Vector3(-0.5, 7.86, 0.0), steel, Vector3(0.0, PI * 0.5, 0.62))
+	add_box(root, Vector3(0.06, 0.06, 0.95), Vector3(0.5, 7.86, 0.0), steel, Vector3(0.0, PI * 0.5, -0.62))
+	# Grey transformer drum
+	add_cyl(root, 0.26, 0.26, 0.86, Vector3(0.38, 6.85, 0.0), steel, 10)
+	add_cyl(root, 0.28, 0.28, 0.08, Vector3(0.38, 7.3, 0.0), ceramic, 10)
+	# Side climbing step pegs
+	for pi_idx: int in range(6):
+		var py: float = 2.6 + float(pi_idx) * 0.72
+		var sx: float = -0.22 if (pi_idx % 2 == 0) else 0.22
+		add_box(root, Vector3(0.18, 0.04, 0.04), Vector3(sx, py, 0.0), steel)
+	return root
+
+
+static func build_grass_tuft(seed_val: int = 0) -> Node3D:
+	## Crossed alpha-cutout painterly grass & wildflower quads using grass_tuft.png!
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_val * 3517 + 911
+	var root := Node3D.new()
+	var tex: Texture2D = _load_tex(TEX_GRASS_TUFT)
+	var mat := StandardMaterial3D.new()
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mat.roughness = 0.88
+	if tex != null:
+		mat.albedo_texture = tex
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+		mat.alpha_scissor_threshold = 0.35
+		mat.albedo_color = Color(1.0, 0.96, 0.88, 1.0)
+	else:
+		mat.albedo_color = Color(0.38, 0.56, 0.32, 1.0)
+	var h: float = rng.randf_range(0.55, 0.95)
+	var w: float = h * rng.randf_range(1.15, 1.45)
+	var base_rot: float = rng.randf() * PI
+	add_textured_quad(root, Vector2(w, h), Vector3(0.0, h * 0.45, 0.0), mat, Vector3(0.0, base_rot, 0.0))
+	add_textured_quad(root, Vector2(w, h), Vector3(0.0, h * 0.45, 0.0), mat, Vector3(0.0, base_rot + PI * 0.38, 0.0))
+	add_textured_quad(root, Vector2(w * 0.88, h * 0.85), Vector3(0.0, h * 0.38, 0.0), mat, Vector3(0.0, base_rot - PI * 0.34, 0.0))
+	return root
+
+
+# ---------------------------------------------------------------------------
+# Buildings & Landmarks (preserving facade textures & pylon at x=-13.2!)
 # ---------------------------------------------------------------------------
 
 static func build_gas_station() -> Node3D:
 	var root := Node3D.new()
-	var wall := make_cel_material(Color(0.64, 0.6, 0.53), 0.88, Color.BLACK, 0.0, 0.025)
-	var trim := make_cel_material(Color(0.78, 0.32, 0.18), 0.72, Color.BLACK, 0.0, 0.02)
-	var wood := make_cel_material(Color(0.48, 0.34, 0.21), 0.9, Color.BLACK, 0.0, 0.02)
-	var metal := make_cel_material(Color(0.26, 0.28, 0.32), 0.62, Color.BLACK, 0.0, 0.02)
-	var glass := make_cel_material(Color(0.18, 0.26, 0.32), 0.2, Color(0.95, 0.72, 0.34), 0.35, 0.012)
-	var screen_glow := make_cel_material(Color(0.32, 0.92, 0.55), 0.1, Color(0.25, 0.9, 0.48), 1.15, 0.0)
-	var bollard := make_cel_material(Color(0.92, 0.7, 0.16), 0.65, Color.BLACK, 0.0, 0.014)
-	var curb := make_cel_material(Color(0.46, 0.46, 0.48), 0.9, Color.BLACK, 0.0, 0.018)
+	var wall := make_facade_material(Color(0.84, 0.8, 0.72), 0.25, true, 1)
+	var trim := make_cel_material(Color(0.82, 0.32, 0.2), 0.68, Color.BLACK, 0.0, 0.02)
+	var wood := make_cel_material(Color(0.5, 0.35, 0.22), 0.9, Color.BLACK, 0.0, 0.02)
+	var metal := make_cel_material(Color(0.28, 0.28, 0.34), 0.62, Color.BLACK, 0.0, 0.02)
+	var glass := make_cel_material(Color(0.2, 0.28, 0.38), 0.2, Color(0.96, 0.76, 0.4), 0.35, 0.012)
+	var screen_glow := make_cel_material(Color(0.32, 0.92, 0.55), 0.1, Color(0.25, 0.9, 0.48), 1.0, 0.0)
+	var bollard := make_cel_material(Color(0.94, 0.72, 0.18), 0.65, Color.BLACK, 0.0, 0.014)
+	var curb := make_cel_material(Color(0.56, 0.55, 0.58), 0.88, Color.BLACK, 0.0, 0.018)
 
-	# Main shop building + cornice trim + storefront windows + recessed door frame
 	add_box(root, Vector3(11.0, 4.2, 7.5), Vector3(-6.0, 2.1, -7.5), wall, Vector3.ZERO, true)
 	add_box(root, Vector3(11.4, 0.6, 7.9), Vector3(-6.0, 4.35, -7.5), trim)
 	add_box(root, Vector3(3.6, 1.8, 0.14), Vector3(-8.4, 2.1, -3.72), glass)
 	add_box(root, Vector3(2.2, 2.6, 0.16), Vector3(-4.2, 1.3, -3.72), metal)
-	# Striped storefront awning
-	var awning := build_shop_awning(9.6, Color(0.76, 0.28, 0.16))
+	var awning := build_shop_awning(9.6, Color(0.78, 0.28, 0.18))
 	awning.position = Vector3(-6.0, 3.45, -3.7)
 	root.add_child(awning)
-	# Rooftop AC unit & vent pipe
 	var ac := build_ac_unit()
 	ac.position = Vector3(-8.4, 4.65, -7.8)
 	root.add_child(ac)
 	add_cyl(root, 0.24, 0.24, 1.1, Vector3(-3.2, 5.1, -8.5), metal, 8)
 
-	# Canopy w/ fascia trim + underside soffit lamp slabs
 	add_box(root, Vector3(12.6, 0.56, 8.4), Vector3(-6.0, 4.4, 1.2), metal, Vector3.ZERO, true)
 	add_box(root, Vector3(12.8, 0.34, 8.6), Vector3(-6.0, 4.72, 1.2), trim)
 	for lx: float in [-8.4, -3.6]:
-		add_box(root, Vector3(2.2, 0.08, 0.7), Vector3(lx, 4.1, 1.2), make_cel_material(Color(1.0, 0.88, 0.62), 0.1, Color(1.0, 0.82, 0.45), 1.25, 0.0))
+		add_box(root, Vector3(2.2, 0.08, 0.7), Vector3(lx, 4.1, 1.2), make_cel_material(Color(1.0, 0.88, 0.62), 0.1, Color(1.0, 0.82, 0.45), 1.1, 0.0))
 	for px: float in [-10.8, -1.2]:
 		for pz: float in [-1.8, 4.2]:
 			add_box(root, Vector3(0.46, 4.4, 0.46), Vector3(px, 2.2, pz), metal, Vector3.ZERO, true)
@@ -1437,7 +1820,6 @@ static func build_gas_station() -> Node3D:
 			var bz: float = pz + (0.65 if pz < 1.2 else -0.65)
 			add_tapered_limb(root, 0.11, 0.13, 0.9, Vector3(bx, 0.45, bz), bollard, 8, Vector3.ZERO, true, false)
 
-	# Fuel island curb & sculpted pumps (display glow, canopy cap, hose nozzle)
 	add_box(root, Vector3(7.4, 0.18, 2.1), Vector3(-6.0, 0.09, 1.2), curb)
 	for fx: float in [-8.0, -4.0]:
 		add_box(root, Vector3(0.95, 1.75, 0.64), Vector3(fx, 0.96, 1.2), trim, Vector3.ZERO, true)
@@ -1445,7 +1827,6 @@ static func build_gas_station() -> Node3D:
 		add_box(root, Vector3(0.62, 0.36, 0.68), Vector3(fx, 1.38, 1.2), screen_glow)
 		add_capsule(root, 0.06, 0.56, Vector3(fx + 0.56, 1.02, 1.2), metal, 6, 2)
 
-	# Barricades (iconic concept art look)
 	for i: int in range(4):
 		add_box(root, Vector3(2.8, 0.22, 0.14), Vector3(-1.4, 0.5 + float(i) * 0.42, -3.55), wood, Vector3(0.0, 0.0, 0.08 * (float(i) - 1.5)), true)
 
@@ -1456,19 +1837,20 @@ static func build_gas_station() -> Node3D:
 	add_box(root, Vector3(2.8, 1.9, 0.38), Vector3(-13.2, 6.8, 4.8), metal)
 	add_box(root, Vector3(2.4, 1.5, 0.44), Vector3(-13.2, 6.8, 4.8), make_cel_material(Color(0.92, 0.32, 0.16), 0.2, Color(0.96, 0.4, 0.16), 1.0, 0.0))
 
-	# Safehouse storytelling debris (oil drums + crate)
 	var drum1 := build_oil_drum(Color(0.68, 0.22, 0.18), false)
 	drum1.position = Vector3(-10.8, 0.0, -3.1)
 	root.add_child(drum1)
 	var drum2 := build_oil_drum(Color(0.24, 0.42, 0.56), true)
 	drum2.position = Vector3(-9.7, 0.0, -2.5)
 	root.add_child(drum2)
+	var vm := build_vending_machine(1)
+	vm.position = Vector3(-10.8, 0.0, -4.6)
+	root.add_child(vm)
 	add_box(root, Vector3(1.1, 0.85, 1.1), Vector3(-10.8, 0.42, -1.7), wood, Vector3(0.0, 0.28, 0.0), true)
 
-	# Warm safehouse beacon light
 	var safe_light := OmniLight3D.new()
-	safe_light.light_color = Color(1.0, 0.72, 0.36)
-	safe_light.light_energy = 4.2
+	safe_light.light_color = Color(1.0, 0.78, 0.46)
+	safe_light.light_energy = 3.8
 	safe_light.omni_range = 22.0
 	safe_light.position = Vector3(-6.0, 4.0, 1.2)
 	root.add_child(safe_light)
@@ -1479,13 +1861,13 @@ static func build_landmark_building(kind: String) -> Node3D:
 	var root := Node3D.new()
 	match kind:
 		"hospital":
-			var wall := make_facade_material(Color(0.64, 0.67, 0.7), 0.3, true, 2)
-			var accent := make_cel_material(Color(0.46, 0.5, 0.54), 0.84, Color.BLACK, 0.0, 0.022)
-			var red := make_cel_material(Color(0.76, 0.16, 0.16), 0.42, Color(0.84, 0.14, 0.14), 0.82, 0.0)
+			var wall := make_facade_material(Color(0.86, 0.84, 0.82), 0.3, true, 2)
+			var accent := make_cel_material(Color(0.46, 0.5, 0.58), 0.82, Color.BLACK, 0.0, 0.02)
+			var red := make_cel_material(Color(0.78, 0.16, 0.2), 0.4, Color(0.86, 0.16, 0.18), 0.82, 0.0)
 			add_box(root, Vector3(18.0, 14.0, 14.0), Vector3(0.0, 7.0, 0.0), wall, Vector3.ZERO, true)
 			add_box(root, Vector3(18.6, 0.7, 14.6), Vector3(0.0, 14.1, 0.0), accent)
 			add_box(root, Vector3(10.0, 4.2, 5.2), Vector3(0.0, 2.1, 9.2), accent, Vector3.ZERO, true)
-			var h_awn := build_shop_awning(8.4, Color(0.68, 0.18, 0.16))
+			var h_awn := build_shop_awning(8.4, Color(0.72, 0.18, 0.22))
 			h_awn.position = Vector3(0.0, 3.85, 11.7)
 			root.add_child(h_awn)
 			for px: float in [-3.8, 3.8]:
@@ -1504,11 +1886,11 @@ static func build_landmark_building(kind: String) -> Node3D:
 			root.add_child(wt)
 
 		"police":
-			var wall := make_facade_material(Color(0.32, 0.37, 0.45), 0.26, false, 3)
-			var dark := make_cel_material(Color(0.18, 0.22, 0.28), 0.8, Color.BLACK, 0.0, 0.022)
+			var wall := make_facade_material(Color(0.72, 0.78, 0.88), 0.26, false, 3)
+			var dark := make_cel_material(Color(0.18, 0.22, 0.3), 0.8, Color.BLACK, 0.0, 0.02)
 			var blue_trim := make_cel_material(Color(0.16, 0.38, 0.68), 0.52, Color(0.14, 0.38, 0.72), 0.42, 0.016)
 			var blue := make_cel_material(Color(0.18, 0.48, 0.86), 0.28, Color(0.16, 0.46, 0.88), 0.85, 0.0)
-			var red := make_cel_material(Color(0.86, 0.18, 0.16), 0.28, Color(0.88, 0.16, 0.12), 0.82, 0.0)
+			var red := make_cel_material(Color(0.86, 0.18, 0.2), 0.28, Color(0.88, 0.16, 0.16), 0.82, 0.0)
 			add_box(root, Vector3(16.0, 10.0, 13.0), Vector3(0.0, 5.0, 0.0), wall, Vector3.ZERO, true)
 			add_box(root, Vector3(16.6, 0.7, 13.6), Vector3(0.0, 10.2, 0.0), blue_trim)
 			add_box(root, Vector3(7.4, 3.6, 3.2), Vector3(0.0, 1.8, 7.8), dark, Vector3.ZERO, true)
@@ -1522,8 +1904,8 @@ static func build_landmark_building(kind: String) -> Node3D:
 			add_capsule(root, 0.22, 1.0, Vector3(2.4, 10.8, 5.8), blue, 8, 2, Vector3(0.0, 0.0, PI * 0.5))
 
 		"overpass":
-			var conc := make_cel_material(Color(0.45, 0.44, 0.42), 0.9, Color.BLACK, 0.0, 0.028)
-			var rail := make_cel_material(Color(0.54, 0.52, 0.49), 0.88, Color.BLACK, 0.0, 0.02)
+			var conc := make_cel_material(Color(0.54, 0.51, 0.52), 0.88, Color.BLACK, 0.0, 0.024)
+			var rail := make_cel_material(Color(0.64, 0.6, 0.6), 0.86, Color.BLACK, 0.0, 0.018)
 			var rebar := make_cel_material(Color(0.56, 0.28, 0.18), 0.72, Color.BLACK, 0.0, 0.008)
 			add_box(root, Vector3(12.0, 1.4, 24.0), Vector3(0.0, 7.2, -16.0), conc, Vector3(0.08, 0.0, 0.0), true)
 			add_box(root, Vector3(0.65, 1.1, 24.0), Vector3(-5.65, 8.2, -16.0), rail, Vector3(0.08, 0.0, 0.0))
@@ -1547,10 +1929,10 @@ static func build_landmark_building(kind: String) -> Node3D:
 			root.add_child(rp2)
 
 		"radio_tower":
-			var steel := make_cel_material(Color(0.72, 0.28, 0.22), 0.62, Color.BLACK, 0.0, 0.02)
-			var fence := make_cel_material(Color(0.28, 0.3, 0.34), 0.65, Color.BLACK, 0.0, 0.014)
-			var base := make_cel_material(Color(0.38, 0.39, 0.42), 0.85, Color.BLACK, 0.0, 0.024)
-			var beacon := make_cel_material(Color(1.0, 0.16, 0.12), 0.1, Color(1.0, 0.15, 0.1), 1.35, 0.0)
+			var steel := make_cel_material(Color(0.76, 0.26, 0.24), 0.62, Color.BLACK, 0.0, 0.02)
+			var fence := make_cel_material(Color(0.28, 0.3, 0.38), 0.65, Color.BLACK, 0.0, 0.014)
+			var base := make_cel_material(Color(0.46, 0.45, 0.5), 0.85, Color.BLACK, 0.0, 0.024)
+			var beacon := make_cel_material(Color(1.0, 0.16, 0.2), 0.1, Color(1.0, 0.15, 0.18), 1.3, 0.0)
 			add_box(root, Vector3(8.0, 4.0, 8.0), Vector3(0.0, 2.0, 0.0), base, Vector3.ZERO, true)
 			add_box(root, Vector3(1.5, 2.5, 0.16), Vector3(0.0, 1.25, 4.05), fence)
 			var ac := build_ac_unit()
@@ -1571,17 +1953,17 @@ static func build_landmark_building(kind: String) -> Node3D:
 			add_cyl(root, 0.75, 0.18, 0.4, Vector3(-1.1, 25.0, 0.0), base, 10, Vector3(0.0, 0.0, PI * 0.5))
 			add_sphere(root, 0.72, Vector3(0.0, 32.5, 0.0), beacon, Vector3.ONE, 5, 10)
 			var l := OmniLight3D.new()
-			l.light_color = Color(1.0, 0.18, 0.12)
-			l.light_energy = 5.0
+			l.light_color = Color(1.0, 0.2, 0.22)
+			l.light_energy = 4.6
 			l.omni_range = 30.0
 			l.position = Vector3(0.0, 32.5, 0.0)
 			root.add_child(l)
 
 		"extraction":
-			var pad := make_cel_material(Color(0.24, 0.26, 0.3), 0.88, Color.BLACK, 0.0, 0.018)
-			var ring := make_cel_material(Color(0.22, 0.95, 0.48), 0.18, Color(0.2, 1.0, 0.45), 1.3, 0.0)
-			var yellow := make_cel_material(Color(0.95, 0.78, 0.2), 0.65, Color.BLACK, 0.0, 0.0)
-			var wood := make_cel_material(Color(0.46, 0.34, 0.22), 0.86, Color.BLACK, 0.0, 0.018)
+			var pad := make_cel_material(Color(0.28, 0.27, 0.34), 0.86, Color.BLACK, 0.0, 0.018)
+			var ring := make_cel_material(Color(0.26, 0.94, 0.58), 0.18, Color(0.22, 0.98, 0.54), 1.2, 0.0)
+			var yellow := make_cel_material(Color(0.96, 0.78, 0.24), 0.65, Color.BLACK, 0.0, 0.0)
+			var wood := make_cel_material(Color(0.5, 0.36, 0.24), 0.86, Color.BLACK, 0.0, 0.018)
 			add_cyl(root, 10.2, 10.6, 0.38, Vector3(0.0, 0.19, 0.0), pad, 24)
 			add_box(root, Vector3(1.15, 0.16, 5.6), Vector3(-1.85, 0.39, 0.0), ring)
 			add_box(root, Vector3(1.15, 0.16, 5.6), Vector3(1.85, 0.39, 0.0), ring)
@@ -1601,8 +1983,8 @@ static func build_landmark_building(kind: String) -> Node3D:
 			add_tapered_limb(root, 0.12, 0.36, 1.5, Vector3(10.35, 4.95, -5.2), ring, 8, Vector3(0.0, 0.0, -PI * 0.46), false, false)
 
 			var beacon := OmniLight3D.new()
-			beacon.light_color = Color(0.25, 1.0, 0.5)
-			beacon.light_energy = 5.0
+			beacon.light_color = Color(0.28, 1.0, 0.58)
+			beacon.light_energy = 4.5
 			beacon.omni_range = 26.0
 			beacon.position = Vector3(0.0, 4.2, 0.0)
 			root.add_child(beacon)
