@@ -10,6 +10,7 @@ signal graphics_changed(preset: String)
 signal time_changed(day: int, hour: float, is_night: bool)
 signal player_died(dropped_pos: Vector3)
 signal game_won
+signal settings_changed
 signal hit_confirmed(is_headshot: bool, is_kill: bool)
 signal damage_taken(amount: float, source_pos: Vector3)
 signal kill_feed_event(label: String, is_headshot: bool, is_special: bool)
@@ -20,65 +21,69 @@ const DAY_LENGTH_SECONDS := 600.0 # ~10 minutes per full day/night cycle
 const WEAPON_DEFS := {
 	"pistol": {
 		"name": "9mm Pistol",
-		"damage": 26.0,
-		"fire_rate": 0.22,
+		"role": "STEALTH",
+		"damage": 28.0,
+		"fire_rate": 0.21,
 		"mag_size": 12,
-		"reload_time": 1.15,
-		"range": 55.0,
-		"spread": 0.024,
-		"noise": 22.0,
+		"reload_time": 1.05,
+		"range": 56.0,
+		"spread": 0.022,
+		"noise": 20.0,
 		"pellets": 1,
 		"auto": false,
 		"ammo_type": "9mm",
-		"recoil": 0.02,
-		"hs_mult": 1.9,
+		"recoil": 0.018,
+		"hs_mult": 2.0,
 		"armor_pierce": 0.35,
 		"ads_fov": 56.0,
-		"knockback": 2.4
+		"knockback": 2.5
 	},
 	"revolver": {
 		"name": ".44 Magnum",
-		"damage": 64.0,
+		"role": "CANNON",
+		"damage": 66.0,
 		"fire_rate": 0.42,
 		"mag_size": 6,
 		"reload_time": 1.75,
 		"range": 68.0,
-		"spread": 0.016,
+		"spread": 0.015,
 		"noise": 46.0,
 		"pellets": 1,
 		"auto": false,
 		"ammo_type": "9mm",
 		"recoil": 0.048,
-		"hs_mult": 2.25,
-		"armor_pierce": 0.72,
+		"hs_mult": 2.3,
+		"armor_pierce": 0.74,
 		"ads_fov": 52.0,
-		"knockback": 7.0
+		"knockback": 7.4
 	},
 	"smg": {
 		"name": "MP5 SMG",
-		"damage": 18.0,
-		"fire_rate": 0.088,
+		"role": "MOBILITY",
+		"damage": 19.0,
+		"fire_rate": 0.085,
 		"mag_size": 30,
-		"reload_time": 1.55,
+		"reload_time": 1.45,
 		"range": 48.0,
-		"spread": 0.044,
+		"spread": 0.042,
 		"noise": 25.0,
 		"pellets": 1,
 		"auto": true,
 		"ammo_type": "9mm",
-		"recoil": 0.014,
+		"recoil": 0.013,
 		"hs_mult": 1.75,
 		"armor_pierce": 0.3,
-		"ads_fov": 54.0,
-		"knockback": 1.8
+		"ads_fov": 55.0,
+		"knockback": 1.9
 	},
 	"shotgun": {
 		"name": "Pump Shotgun",
-		"damage": 15.0,
-		"fire_rate": 0.74,
+		"role": "CROWD",
+		"damage": 16.0,
+		"fire_rate": 0.72,
 		"mag_size": 6,
-		"reload_time": 1.95,
-		"range": 25.0,
+		"reload_time": 1.9,
+		"range": 26.0,
 		"spread": 0.105,
 		"noise": 44.0,
 		"pellets": 8,
@@ -88,43 +93,45 @@ const WEAPON_DEFS := {
 		"hs_mult": 1.5,
 		"armor_pierce": 0.45,
 		"ads_fov": 58.0,
-		"knockback": 8.2
+		"knockback": 8.6
 	},
 	"rifle": {
 		"name": "M4 Rifle",
+		"role": "VERSATILE",
 		"damage": 34.0,
-		"fire_rate": 0.128,
+		"fire_rate": 0.125,
 		"mag_size": 24,
-		"reload_time": 1.8,
-		"range": 86.0,
-		"spread": 0.019,
+		"reload_time": 1.75,
+		"range": 88.0,
+		"spread": 0.018,
 		"noise": 36.0,
 		"pellets": 1,
 		"auto": true,
 		"ammo_type": "556",
-		"recoil": 0.025,
+		"recoil": 0.024,
 		"hs_mult": 1.95,
-		"armor_pierce": 0.55,
+		"armor_pierce": 0.56,
 		"ads_fov": 50.0,
-		"knockback": 3.2
+		"knockback": 3.4
 	},
 	"sniper": {
 		"name": "Marksman DMR",
-		"damage": 96.0,
-		"fire_rate": 0.88,
+		"role": "ANTI-ARMOR",
+		"damage": 98.0,
+		"fire_rate": 0.86,
 		"mag_size": 5,
-		"reload_time": 2.3,
-		"range": 125.0,
-		"spread": 0.006,
+		"reload_time": 2.25,
+		"range": 130.0,
+		"spread": 0.005,
 		"noise": 54.0,
 		"pellets": 1,
 		"auto": false,
 		"ammo_type": "556",
-		"recoil": 0.064,
-		"hs_mult": 2.45,
-		"armor_pierce": 0.88,
+		"recoil": 0.062,
+		"hs_mult": 2.5,
+		"armor_pierce": 0.90,
 		"ads_fov": 36.0,
-		"knockback": 9.0
+		"knockback": 9.4
 	}
 }
 
@@ -214,6 +221,12 @@ var graphics_preset: String = "medium" # low, medium, high
 var look_sensitivity: float = 0.0045
 var audio_enabled: bool = true
 var camera_mode_index: int = 0 # 0=3rd, 1=1st, 2=isometric
+var master_vol: float = 0.85
+var sfx_vol: float = 0.9
+var music_vol: float = 0.55
+var voice_vol: float = 1.0
+var show_fps: bool = false
+var aim_assist_enabled: bool = true
 
 var _emit_timer: float = 0.0
 
@@ -373,6 +386,68 @@ func set_graphics_preset(preset: String) -> void:
 		return
 	graphics_preset = preset
 	graphics_changed.emit(preset)
+	settings_changed.emit()
+	save_game()
+
+
+func has_save_file() -> bool:
+	return FileAccess.file_exists(SAVE_PATH)
+
+
+func set_volumes(master: float, sfx: float, music: float, voice: float) -> void:
+	master_vol = clampf(master, 0.0, 1.0)
+	sfx_vol = clampf(sfx, 0.0, 1.0)
+	music_vol = clampf(music, 0.0, 1.0)
+	voice_vol = clampf(voice, 0.0, 1.0)
+	settings_changed.emit()
+	save_game()
+
+
+func set_master_vol(v: float) -> void:
+	master_vol = clampf(v, 0.0, 1.0)
+	settings_changed.emit()
+	save_game()
+
+
+func set_sfx_vol(v: float) -> void:
+	sfx_vol = clampf(v, 0.0, 1.0)
+	settings_changed.emit()
+	save_game()
+
+
+func set_music_vol(v: float) -> void:
+	music_vol = clampf(v, 0.0, 1.0)
+	settings_changed.emit()
+	save_game()
+
+
+func set_voice_vol(v: float) -> void:
+	voice_vol = clampf(v, 0.0, 1.0)
+	settings_changed.emit()
+	save_game()
+
+
+func set_show_fps(enabled: bool) -> void:
+	show_fps = enabled
+	settings_changed.emit()
+	save_game()
+
+
+func set_aim_assist(enabled: bool) -> void:
+	aim_assist_enabled = enabled
+	settings_changed.emit()
+	save_game()
+
+
+func set_audio_enabled(enabled: bool) -> void:
+	audio_enabled = enabled
+	settings_changed.emit()
+	save_game()
+
+
+func set_look_sensitivity(v: float) -> void:
+	look_sensitivity = clampf(v, 0.001, 0.015)
+	settings_changed.emit()
 	save_game()
 
 
@@ -463,7 +538,13 @@ func to_save_dict() -> Dictionary:
 		"graphics_preset": graphics_preset,
 		"look_sensitivity": look_sensitivity,
 		"audio_enabled": audio_enabled,
-		"camera_mode_index": camera_mode_index
+		"camera_mode_index": camera_mode_index,
+		"master_vol": master_vol,
+		"sfx_vol": sfx_vol,
+		"music_vol": music_vol,
+		"voice_vol": voice_vol,
+		"show_fps": show_fps,
+		"aim_assist_enabled": aim_assist_enabled
 	}
 
 
@@ -555,6 +636,12 @@ func load_game() -> void:
 	look_sensitivity = float(d.get("look_sensitivity", look_sensitivity))
 	audio_enabled = bool(d.get("audio_enabled", audio_enabled))
 	camera_mode_index = int(d.get("camera_mode_index", camera_mode_index))
+	master_vol = clampf(float(d.get("master_vol", master_vol)), 0.0, 1.0)
+	sfx_vol = clampf(float(d.get("sfx_vol", sfx_vol)), 0.0, 1.0)
+	music_vol = clampf(float(d.get("music_vol", music_vol)), 0.0, 1.0)
+	voice_vol = clampf(float(d.get("voice_vol", voice_vol)), 0.0, 1.0)
+	show_fps = bool(d.get("show_fps", show_fps))
+	aim_assist_enabled = bool(d.get("aim_assist_enabled", aim_assist_enabled))
 
 
 func reset_new_game() -> void:

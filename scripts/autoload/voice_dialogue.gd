@@ -160,6 +160,8 @@ class WaveformView:
 # Audio backends
 var _voice_player: AudioStreamPlayer
 var _sfx_player: AudioStreamPlayer
+var _voice_bus: String = "Master"
+var _voice_volume: float = 1.0
 var _squelch_open_wav: AudioStreamWAV
 var _squelch_close_wav: AudioStreamWAV
 var _stream_cache: Dictionary = {}
@@ -180,6 +182,8 @@ var _active_backend: String = "none" # "wav", "tts", "subtitle_only"
 # Cooldowns & deduplication
 var _cooldowns: Dictionary = {}
 var _played_quest_ids: Dictionary = {}
+var _deferred_quest_seq: Array[Dictionary] = []
+var _was_in_title: bool = false
 var _time_seeded: bool = false
 var _last_is_night: bool = false
 var _weapon_seeded: bool = false
@@ -202,16 +206,18 @@ var _skip_btn: Button
 var _card_tween: Tween
 var _safe_bottom: float = 16.0
 var _card_rest_top: float = 12.0
-var _card_height: float = 58.0
+var _card_height: float = 52.0
 
 
 func _ready() -> void:
-	layer = 20
-	process_mode = Node.PROCESS_MODE_PAUSABLE
+	layer = 12
+	process_mode = Node.PROCESS_MODE_ALWAYS
 	_init_audio()
 	_init_tts()
 	_build_ui()
 	_connect_game_state()
+	_sync_voice_volume_from_state()
+	_was_in_title = _is_hud_in_title()
 
 
 func _exit_tree() -> void:
@@ -229,6 +235,31 @@ func _exit_tree() -> void:
 
 
 func _process(delta: float) -> void:
+	var in_title: bool = _is_hud_in_title()
+	if _was_in_title and not in_title and not _deferred_quest_seq.is_empty():
+		var pending: Array[Dictionary] = _deferred_quest_seq.duplicate()
+		_deferred_quest_seq.clear()
+		queue_sequence(pending)
+	_was_in_title = in_title
+
+	var suppressed: bool = _is_card_suppressed()
+	if suppressed:
+		if is_instance_valid(_card) and _card.visible:
+			_card.visible = false
+		if is_instance_valid(_waveform):
+			_waveform.is_active = false
+	elif _is_playing and is_instance_valid(_card) and not _card.visible:
+		_card.visible = true
+		_card.modulate.a = 1.0
+		_card.offset_top = _card_rest_top
+		_card.offset_bottom = _card_rest_top + _card_height
+		if is_instance_valid(_waveform):
+			_waveform.is_active = true
+			_waveform.queue_redraw()
+
+	if get_tree().paused:
+		return
+
 	# Tick cooldowns
 	var expired: Array[String] = []
 	for key_v in _cooldowns.keys():
@@ -311,9 +342,11 @@ func queue_sequence(lines: Array[Dictionary]) -> void:
 		top_prio = maxi(top_prio, int(item.get("priority", 2)))
 
 	if _is_playing and top_prio >= 3 and int(_active_entry.get("priority", 1)) < top_prio:
+		var prev_id: String = str(_active_entry.get("id", ""))
 		_stop_audio_only()
 		_is_playing = false
 		_active_entry = {}
+		dialogue_finished.emit(prev_id)
 		# Clear stale low-priority chatter before cinematic sequence
 		var keep: Array[Dictionary] = []
 		for q in _queue:
@@ -343,6 +376,8 @@ func queue_sequence(lines: Array[Dictionary]) -> void:
 
 
 func stop_all() -> void:
+	var was_playing: bool = _is_playing
+	var prev_id: String = str(_active_entry.get("id", ""))
 	_queue.clear()
 	_stop_audio_only()
 	_is_playing = false
@@ -352,6 +387,8 @@ func stop_all() -> void:
 	_active_duration = 0.0
 	_active_backend = "none"
 	_hide_card(true)
+	if was_playing:
+		dialogue_finished.emit(prev_id)
 
 
 func skip_current() -> void:
@@ -387,6 +424,15 @@ func has_voice_clip(line_id: String) -> bool:
 	return ResourceLoader.exists("%s%s.wav" % [VOICE_DIR, line_id])
 
 
+func get_voice_bus() -> String:
+	return _voice_bus
+
+
+func set_voice_volume(v: float) -> void:
+	_voice_volume = clampf(v, 0.0, 1.0)
+	_apply_voice_bus_volume(_voice_volume)
+
+
 # --- Internal Queue & Playback ---
 
 func _insert_sorted(entry: Dictionary) -> void:
@@ -399,9 +445,13 @@ func _insert_sorted(entry: Dictionary) -> void:
 
 
 func _interrupt_for(entry: Dictionary) -> void:
+	var was_playing: bool = _is_playing
+	var prev_id: String = str(_active_entry.get("id", ""))
 	_stop_audio_only()
 	_is_playing = false
 	_active_entry = {}
+	if was_playing:
+		dialogue_finished.emit(prev_id)
 	_insert_sorted(entry)
 	_play_next()
 
@@ -491,15 +541,53 @@ func _stop_audio_only() -> void:
 
 # --- Audio & TTS Initialization ---
 
+func _ensure_voice_bus() -> String:
+	var idx: int = AudioServer.get_bus_index("Voice")
+	if idx == -1 and AudioServer.get_bus_count() > 0:
+		AudioServer.add_bus()
+		idx = AudioServer.get_bus_count() - 1
+		AudioServer.set_bus_name(idx, "Voice")
+		AudioServer.set_bus_send(idx, "Master")
+	if idx >= 0:
+		return "Voice"
+	return "Master"
+
+
+func _apply_voice_bus_volume(vol: float) -> void:
+	var clamped: float = clampf(vol, 0.0, 1.0)
+	var bus_name: String = _ensure_voice_bus()
+	_voice_bus = bus_name
+	var idx: int = AudioServer.get_bus_index(bus_name)
+	if idx >= 0 and bus_name == "Voice":
+		AudioServer.set_bus_mute(idx, clamped <= 0.001)
+		AudioServer.set_bus_volume_db(idx, linear_to_db(maxf(0.0001, clamped)))
+	if is_instance_valid(_voice_player):
+		_voice_player.bus = _voice_bus
+	if is_instance_valid(_sfx_player):
+		_sfx_player.bus = _voice_bus
+
+
+func _sync_voice_volume_from_state() -> void:
+	if not _has_autoload_game_state():
+		return
+	var vol: float = 1.0
+	if "voice_vol" in GameState:
+		vol = float(GameState.voice_vol)
+	_voice_volume = clampf(vol, 0.0, 1.0)
+	_apply_voice_bus_volume(_voice_volume)
+
+
 func _init_audio() -> void:
+	_voice_bus = _ensure_voice_bus()
+
 	_voice_player = AudioStreamPlayer.new()
 	_voice_player.name = "VoiceStreamPlayer"
-	_voice_player.bus = "Master"
+	_voice_player.bus = _voice_bus
 	add_child(_voice_player)
 
 	_sfx_player = AudioStreamPlayer.new()
 	_sfx_player.name = "RadioSquelchPlayer"
-	_sfx_player.bus = "Master"
+	_sfx_player.bus = _voice_bus
 	add_child(_sfx_player)
 
 	_squelch_open_wav = _build_squelch_wav(true)
@@ -509,6 +597,9 @@ func _init_audio() -> void:
 func _init_tts() -> void:
 	_tts_available = false
 	if DisplayServer.get_name() == "headless":
+		return
+	# Avoid Godot Linux 'synth is null' log spam when speech-dispatcher is absent
+	if OS.get_name() == "Linux" and not FileAccess.file_exists("/usr/bin/speech-dispatcher"):
 		return
 	var voices: Array[Dictionary] = DisplayServer.tts_get_voices()
 	if voices.is_empty():
@@ -605,6 +696,27 @@ func _connect_game_state() -> void:
 		GameState.stats_changed.connect(_on_stats_changed)
 	if GameState.has_signal("notification_pushed"):
 		GameState.notification_pushed.connect(_on_notification_pushed)
+	if GameState.has_signal("settings_changed"):
+		GameState.settings_changed.connect(_sync_voice_volume_from_state)
+
+
+func _is_hud_in_title() -> bool:
+	var hud: Node = get_tree().get_first_node_in_group("hud")
+	if hud != null and hud.has_method("is_in_title"):
+		return bool(hud.call("is_in_title"))
+	return false
+
+
+func _is_card_suppressed() -> bool:
+	if get_tree().paused:
+		return true
+	var hud: Node = get_tree().get_first_node_in_group("hud")
+	if hud != null:
+		if hud.has_method("is_in_title") and bool(hud.call("is_in_title")):
+			return true
+		if hud.has_method("is_modal_open") and bool(hud.call("is_modal_open")):
+			return true
+	return false
 
 
 func _can_trigger(key: String, cooldown_s: float) -> bool:
@@ -625,6 +737,9 @@ func _on_quest_updated(quest: Dictionary) -> void:
 		for entry_v in raw:
 			if entry_v is Dictionary:
 				seq.append(entry_v as Dictionary)
+		if _is_hud_in_title():
+			_deferred_quest_seq = seq
+			return
 		queue_sequence(seq)
 
 
@@ -762,15 +877,16 @@ func _build_ui() -> void:
 	_card.anchor_right = 0.5
 	_card.anchor_top = 0.0
 	_card.anchor_bottom = 0.0
-	_card.offset_left = -225.0
-	_card.offset_right = 225.0
-	_card.offset_top = 12.0
-	_card.offset_bottom = 68.0
+	_card.offset_left = -270.0
+	_card.offset_right = 270.0
+	_card.offset_top = _card_rest_top
+	_card.offset_bottom = _card_rest_top + _card_height
+	_card.clip_contents = true
 	_card.modulate = Color(1.0, 1.0, 1.0, 0.0)
 	_card.visible = false
 
 	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(0.03, 0.06, 0.11, 0.86)
+	sb.bg_color = Color(0.03, 0.06, 0.11, 0.88)
 	sb.border_color = Color(0.22, 0.89, 1.0, 0.55)
 	sb.border_width_left = 1
 	sb.border_width_right = 1
@@ -780,28 +896,28 @@ func _build_ui() -> void:
 	sb.corner_radius_top_right = 8
 	sb.corner_radius_bottom_left = 8
 	sb.corner_radius_bottom_right = 8
-	sb.content_margin_left = 10
-	sb.content_margin_right = 10
-	sb.content_margin_top = 7
-	sb.content_margin_bottom = 7
+	sb.content_margin_left = 9
+	sb.content_margin_right = 9
+	sb.content_margin_top = 3
+	sb.content_margin_bottom = 3
 	_card.add_theme_stylebox_override("panel", sb)
 	_root.add_child(_card)
 
 	var hbox := HBoxContainer.new()
 	hbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	hbox.add_theme_constant_override("separation", 10)
+	hbox.add_theme_constant_override("separation", 8)
 	_card.add_child(hbox)
 
 	# Left accent strip
 	_accent_bar = ColorRect.new()
-	_accent_bar.custom_minimum_size = Vector2(4.0, 0.0)
+	_accent_bar.custom_minimum_size = Vector2(3.0, 0.0)
 	_accent_bar.color = Color(0.22, 0.89, 1.0)
 	_accent_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hbox.add_child(_accent_bar)
 
-	# Speaker monogram badge
+	# Speaker monogram badge (34x34 keeps card strictly <= 52px tall)
 	_badge_panel = PanelContainer.new()
-	_badge_panel.custom_minimum_size = Vector2(42.0, 42.0)
+	_badge_panel.custom_minimum_size = Vector2(34.0, 34.0)
 	_badge_panel.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_badge_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var bsb := StyleBoxFlat.new()
@@ -811,10 +927,10 @@ func _build_ui() -> void:
 	bsb.border_width_right = 2
 	bsb.border_width_top = 2
 	bsb.border_width_bottom = 2
-	bsb.corner_radius_top_left = 21
-	bsb.corner_radius_top_right = 21
-	bsb.corner_radius_bottom_left = 21
-	bsb.corner_radius_bottom_right = 21
+	bsb.corner_radius_top_left = 17
+	bsb.corner_radius_top_right = 17
+	bsb.corner_radius_bottom_left = 17
+	bsb.corner_radius_bottom_right = 17
 	_badge_panel.add_theme_stylebox_override("panel", bsb)
 	hbox.add_child(_badge_panel)
 
@@ -822,40 +938,54 @@ func _build_ui() -> void:
 	_badge_lbl.text = "WT"
 	_badge_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_badge_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_badge_lbl.add_theme_font_size_override("font_size", 14)
+	_badge_lbl.add_theme_font_size_override("font_size", 11)
 	_badge_lbl.add_theme_color_override("font_color", Color(0.22, 0.89, 1.0))
 	_badge_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_badge_panel.add_child(_badge_lbl)
 
-	# Speaker header + subtitle text
-	var vbox := VBoxContainer.new()
-	vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	vbox.add_theme_constant_override("separation", 2)
-	hbox.add_child(vbox)
+	# Speaker header + subtitle text using explicit bounds so fallback font ascent/descent
+	# never inflates card height past 52px or suppresses wrapped subtitle text.
+	var text_col := Control.new()
+	text_col.name = "TextColumn"
+	text_col.custom_minimum_size = Vector2(440.0, 44.0)
+	text_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	text_col.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	text_col.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hbox.add_child(text_col)
 
 	var header := HBoxContainer.new()
+	header.name = "HeaderRow"
+	header.anchor_left = 0.0
+	header.anchor_right = 1.0
+	header.anchor_top = 0.0
+	header.anchor_bottom = 0.0
+	header.offset_left = 0.0
+	header.offset_right = 0.0
+	header.offset_top = 0.0
+	header.offset_bottom = 18.0
 	header.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	header.add_theme_constant_override("separation", 8)
-	vbox.add_child(header)
+	header.add_theme_constant_override("separation", 6)
+	text_col.add_child(header)
 
 	_speaker_lbl = Label.new()
 	_speaker_lbl.text = "WATCHTOWER"
-	_speaker_lbl.add_theme_font_size_override("font_size", 13)
+	_speaker_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_speaker_lbl.add_theme_font_size_override("font_size", 11)
 	_speaker_lbl.add_theme_color_override("font_color", Color(0.22, 0.89, 1.0))
 	_speaker_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	header.add_child(_speaker_lbl)
 
 	_tag_lbl = Label.new()
 	_tag_lbl.text = "[CH-04]"
-	_tag_lbl.add_theme_font_size_override("font_size", 10)
+	_tag_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_tag_lbl.add_theme_font_size_override("font_size", 9)
 	_tag_lbl.add_theme_color_override("font_color", Color(0.72, 0.84, 0.94, 0.82))
 	_tag_lbl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_tag_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	header.add_child(_tag_lbl)
 
 	_waveform = WaveformView.new()
-	_waveform.custom_minimum_size = Vector2(40.0, 14.0)
+	_waveform.custom_minimum_size = Vector2(34.0, 10.0)
 	_waveform.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_waveform.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	header.add_child(_waveform)
@@ -867,36 +997,52 @@ func _build_ui() -> void:
 
 	_skip_btn = Button.new()
 	_skip_btn.text = "SKIP"
-	_skip_btn.custom_minimum_size = Vector2(42.0, 18.0)
+	_skip_btn.custom_minimum_size = Vector2(36.0, 14.0)
+	_skip_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_skip_btn.focus_mode = Control.FOCUS_NONE
 	_skip_btn.mouse_filter = Control.MOUSE_FILTER_STOP
-	_skip_btn.add_theme_font_size_override("font_size", 9)
+	_skip_btn.add_theme_font_size_override("font_size", 8)
 	_skip_btn.add_theme_color_override("font_color", Color(0.82, 0.9, 0.98, 0.78))
 	var ssb := StyleBoxFlat.new()
 	ssb.bg_color = Color(0.14, 0.2, 0.3, 0.55)
-	ssb.corner_radius_top_left = 4
-	ssb.corner_radius_top_right = 4
-	ssb.corner_radius_bottom_left = 4
-	ssb.corner_radius_bottom_right = 4
+	ssb.corner_radius_top_left = 3
+	ssb.corner_radius_top_right = 3
+	ssb.corner_radius_bottom_left = 3
+	ssb.corner_radius_bottom_right = 3
 	ssb.content_margin_left = 5
 	ssb.content_margin_right = 5
-	ssb.content_margin_top = 1
-	ssb.content_margin_bottom = 1
+	ssb.content_margin_top = 0
+	ssb.content_margin_bottom = 0
 	_skip_btn.add_theme_stylebox_override("normal", ssb)
+	_skip_btn.add_theme_stylebox_override("hover", ssb)
+	_skip_btn.add_theme_stylebox_override("pressed", ssb)
+	_skip_btn.add_theme_stylebox_override("focus", ssb)
 	_skip_btn.pressed.connect(skip_current)
 	header.add_child(_skip_btn)
 
 	_subtitle_lbl = Label.new()
+	_subtitle_lbl.name = "SubtitleText"
 	_subtitle_lbl.text = ""
+	_subtitle_lbl.anchor_left = 0.0
+	_subtitle_lbl.anchor_right = 1.0
+	_subtitle_lbl.anchor_top = 0.0
+	_subtitle_lbl.anchor_bottom = 0.0
+	_subtitle_lbl.offset_left = 0.0
+	_subtitle_lbl.offset_right = 0.0
+	_subtitle_lbl.offset_top = 15.0
+	_subtitle_lbl.offset_bottom = 45.0
+	_subtitle_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_subtitle_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_subtitle_lbl.max_lines_visible = 2
-	_subtitle_lbl.add_theme_font_size_override("font_size", 14)
+	_subtitle_lbl.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
+	_subtitle_lbl.add_theme_font_size_override("font_size", 11)
+	_subtitle_lbl.add_theme_constant_override("line_spacing", -3)
 	_subtitle_lbl.add_theme_color_override("font_color", Color(0.95, 0.97, 1.0))
 	_subtitle_lbl.add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.85))
 	_subtitle_lbl.add_theme_constant_override("shadow_offset_x", 1)
 	_subtitle_lbl.add_theme_constant_override("shadow_offset_y", 1)
 	_subtitle_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	vbox.add_child(_subtitle_lbl)
+	text_col.add_child(_subtitle_lbl)
 
 
 func _show_card(cfg: Dictionary, line: String) -> void:
@@ -922,6 +1068,11 @@ func _show_card(cfg: Dictionary, line: String) -> void:
 
 	_waveform.bar_color = col
 	_waveform.is_radio = is_radio
+	if _is_card_suppressed():
+		_waveform.is_active = false
+		_card.visible = false
+		return
+
 	_waveform.is_active = true
 	_waveform.queue_redraw()
 

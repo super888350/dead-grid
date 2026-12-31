@@ -45,10 +45,10 @@ func _ready() -> void:
 
 	for lx in [-0.75, 0.75]:
 		var sl := SpotLight3D.new()
-		sl.light_color = Color(1.0, 0.92, 0.72)
-		sl.light_energy = 7.2
-		sl.spot_range = 38.0
-		sl.spot_angle = 38.0
+		sl.light_color = Color(1.0, 0.9, 0.68)
+		sl.light_energy = 4.6
+		sl.spot_range = 36.0
+		sl.spot_angle = 40.0
 		sl.position = Vector3(lx, 1.0, -2.4)
 		_body_pivot.add_child(sl)
 		_headlights.append(sl)
@@ -147,6 +147,11 @@ func _physics_process(delta: float) -> void:
 							player.add_camera_shake(0.28 * spd_ratio)
 				elif d < 34.0 and z.has_method("hear_noise"):
 					z.hear_noise(global_position, 34.0)
+		if absf(_current_speed) > 6.5:
+			for bar in get_tree().get_nodes_in_group("explosive_barrels"):
+				if bar is Node3D and bar.global_position.distance_to(global_position) < 2.95 and bar.has_method("take_damage"):
+					bar.take_damage(45.0, false, global_position)
+					_impact_shake = maxf(_impact_shake, 0.75)
 
 
 func _apply_body_suspension(delta: float, spd_ratio: float) -> void:

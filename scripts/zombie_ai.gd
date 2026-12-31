@@ -59,6 +59,12 @@ var _leap_windup: float = 0.0
 var _leap_active: float = 0.0
 var _leap_vel: Vector3 = Vector3.ZERO
 
+# Diegetic audio telegraph & obstacle-slide steering
+var _shriek_cd: float = 0.0
+var _was_chasing: bool = false
+var _slide_timer: float = 0.0
+var _slide_bias: float = 1.0
+
 
 func _ready() -> void:
 	add_to_group("zombies")
@@ -107,11 +113,14 @@ func _ready() -> void:
 	cs.shape = cap
 	add_child(cs)
 
+	if position.y < 0.0:
+		position.y = 0.0
 	_target_pos = global_position
 	_groan_timer = randf_range(3.0, 9.0)
 	_sep_timer = randf_range(0.0, 0.09)
 	_weave_phase = randf() * TAU
 	_weave_sign = -1.0 if randf() < 0.5 else 1.0
+	_slide_bias = -1.0 if randf() < 0.5 else 1.0
 
 
 func _setup_stats() -> void:
@@ -152,6 +161,14 @@ func _physics_process(delta: float) -> void:
 	if player == null or not is_instance_valid(player):
 		return
 
+	# Keep zombies idling peacefully while on the live 3D Title Screen
+	var hud := get_tree().get_first_node_in_group("hud")
+	if hud != null and hud.has_method("is_in_title") and bool(hud.call("is_in_title")):
+		_animate(delta, 0.0)
+		if archetype == "brute":
+			_update_vein_energy(0.85 + sin(Time.get_ticks_msec() * 0.004) * 0.25)
+		return
+
 	var dist_to_player: float = global_position.distance_to(player.global_position)
 	# Despawn far behind player to keep Android FPS silky smooth
 	if dist_to_player > 125.0:
@@ -166,6 +183,8 @@ func _physics_process(delta: float) -> void:
 	_attack_cd = maxf(0.0, _attack_cd - delta)
 	_slam_cd = maxf(0.0, _slam_cd - delta)
 	_leap_cd = maxf(0.0, _leap_cd - delta)
+	_shriek_cd = maxf(0.0, _shriek_cd - delta)
+	_slide_timer = maxf(0.0, _slide_timer - delta)
 	_flare_timer = maxf(0.0, _flare_timer - delta)
 	if _flare_timer <= 0.0:
 		_flare_target = Vector3.INF
@@ -201,8 +220,15 @@ func _physics_process(delta: float) -> void:
 		chase_pos = _target_pos
 		move_speed *= 0.42
 
+	# Runner diegetic alert shriek when engaging chase
+	var is_chasing_now: bool = (_state == "chase" and _flare_target == Vector3.INF)
+	if is_chasing_now and not _was_chasing and archetype == "runner" and _shriek_cd <= 0.0 and dist_to_player < 28.0:
+		_shriek_cd = 7.5
+		AudioSynth.play("runner_shriek", -5.0, 0.12)
+	_was_chasing = is_chasing_now
+
 	# Trigger Brute telegraphed ground slam AoE
-	if archetype == "brute" and _state == "chase" and _flare_target == Vector3.INF:
+	if archetype == "brute" and is_chasing_now:
 		if dist_to_player <= 4.3 and _slam_cd <= 0.0:
 			_start_brute_slam()
 			_update_hit_juice(delta)
@@ -223,7 +249,7 @@ func _physics_process(delta: float) -> void:
 	var desired_vel := Vector3.ZERO
 
 	# Crawler ambush leap handling
-	if archetype == "crawler" and _state == "chase" and _flare_target == Vector3.INF:
+	if archetype == "crawler" and is_chasing_now:
 		if _leap_windup > 0.0:
 			_leap_windup = maxf(0.0, _leap_windup - delta)
 			if dir_len > 0.1:
@@ -235,7 +261,7 @@ func _physics_process(delta: float) -> void:
 				_leap_active = 0.34
 				velocity.y = 4.4
 				_leap_cd = 3.8
-				AudioSynth.play("zombie_groan", -6.0, 0.25)
+				AudioSynth.play("crawler_hiss", -5.0, 0.18)
 		elif _leap_active > 0.0:
 			_leap_active = maxf(0.0, _leap_active - delta)
 			_leap_vel = _leap_vel.lerp(Vector3.ZERO, delta * 3.8)
@@ -253,6 +279,11 @@ func _physics_process(delta: float) -> void:
 				var side := Vector3(-move_dir.z, 0.0, move_dir.x)
 				var weave_amt: float = sin(_weave_phase) * _weave_sign * clampf((dist_to_player - 2.0) / 6.0, 0.15, 0.58)
 				move_dir = (move_dir + side * weave_amt).normalized()
+
+			# Smooth obstacle-slide tangent when rubbing against barriers/vehicles
+			if _slide_timer > 0.0:
+				var tang := Vector3(-move_dir.z, 0.0, move_dir.x) * _slide_bias
+				move_dir = (move_dir * 0.45 + tang * 0.85).normalized()
 
 			# Blend separation vector gently so zombies fan out without stalling
 			var sep_strength: float = 0.55 if _state == "chase" else 0.75
@@ -274,9 +305,14 @@ func _physics_process(delta: float) -> void:
 
 	move_and_slide()
 
+	if is_on_wall() and _state in ["chase", "investigate"] and _slide_timer <= 0.0:
+		_slide_timer = 0.42
+		if randf() < 0.28:
+			_slide_bias = -_slide_bias
+
 	# Attack player
 	var eff_range: float = attack_range + (0.55 if _leap_active > 0.0 else 0.0)
-	if _state == "chase" and _flare_target == Vector3.INF and dist_to_player <= eff_range and _attack_cd <= 0.0:
+	if is_chasing_now and dist_to_player <= eff_range and _attack_cd <= 0.0:
 		_attack_cd = 1.25 if archetype == "brute" else (0.78 if archetype == "runner" else 0.95)
 		if player.has_method("receive_zombie_hit"):
 			player.call("receive_zombie_hit", attack_damage)
@@ -284,14 +320,14 @@ func _physics_process(delta: float) -> void:
 			AudioSynth.play("brute_roar", -3.0)
 		_squash = 0.45
 
-	# Ambient groans & Brute idle vein throb
+	# Ambient groans & Brute idle vein throb (clamped to prevent bloom blowout)
 	_groan_timer -= delta
 	if _groan_timer <= 0.0 and dist_to_player < 26.0:
 		_groan_timer = randf_range(5.0, 12.0)
 		AudioSynth.play("brute_roar" if archetype == "brute" else "zombie_groan", -10.0)
 
 	if archetype == "brute":
-		_update_vein_energy(1.4 + sin(Time.get_ticks_msec() * 0.005) * 0.45)
+		_update_vein_energy(0.95 + sin(Time.get_ticks_msec() * 0.005) * 0.3)
 
 	_animate(delta, desired_vel.length())
 	_update_hit_juice(delta)
@@ -370,7 +406,7 @@ func _process_brute_slam(delta: float, player: Node3D, dist_to_player: float) ->
 			arm_r.rotation.x = lerpf(0.2, -1.45, t)
 		if _jaw_node != null:
 			_jaw_node.rotation.x = lerpf(0.15, 0.55, t)
-		_update_vein_energy(1.8 + t * 4.0 + sin(t * 26.0) * 0.8)
+		_update_vein_energy(1.0 + t * 1.15 + sin(t * 26.0) * 0.28)
 
 		if _slam_ring != null:
 			var r_scale: float = lerpf(1.0, 4.4, t)
@@ -393,7 +429,7 @@ func _process_brute_slam(delta: float, player: Node3D, dist_to_player: float) ->
 			arm_l.rotation.x = lerpf(0.65, 0.18, t)
 		if arm_r != null:
 			arm_r.rotation.x = lerpf(0.65, 0.2, t)
-		_update_vein_energy(lerpf(5.0, 1.5, t))
+		_update_vein_energy(lerpf(2.1, 0.9, t))
 		if _slam_timer <= 0.0:
 			_slam_state = "none"
 			if _jaw_node != null:
@@ -432,7 +468,8 @@ func _execute_brute_slam(player: Node3D, dist_to_player: float) -> void:
 
 		_spawn_burst(global_position + Vector3(0.0, 0.35, 0.0), Color(0.58, 0.48, 0.36), 14, 7.5, true, 0.75)
 
-	AudioSynth.play("brute_roar", -0.5, 0.1)
+	AudioSynth.play("brute_slam", -1.0, 0.08)
+	AudioSynth.play("brute_roar", -4.5, 0.1)
 	if dist_to_player <= 4.6:
 		if player.has_method("receive_zombie_hit"):
 			player.call("receive_zombie_hit", attack_damage * 1.15)
@@ -486,14 +523,14 @@ func _animate(delta: float, speed: float) -> void:
 
 	if speed > 0.2:
 		if archetype == "crawler":
-			if arm_l != null: arm_l.position.z = -0.38 + sin(_anim_t * 1.4) * 0.14
-			if arm_r != null: arm_r.position.z = -0.38 - sin(_anim_t * 1.4) * 0.14
+			if arm_l != null: arm_l.rotation.y = sin(_anim_t * 1.45) * 0.28
+			if arm_r != null: arm_r.rotation.y = sin(_anim_t * 1.45) * 0.28
 			if torso != null: torso.rotation.z = sin(_anim_t * 1.2) * 0.12
 		else:
-			var stride: float = 0.72 if archetype == "runner" else (0.44 if archetype == "brute" else 0.55)
+			var stride: float = 0.68 if archetype == "runner" else (0.42 if archetype == "brute" else 0.52)
 			if leg_l != null: leg_l.rotation.x = sin(_anim_t) * stride
 			if leg_r != null: leg_r.rotation.x = -sin(_anim_t) * stride
-			var arm_amp: float = 0.34 if archetype == "runner" else 0.18
+			var arm_amp: float = 0.36 if archetype == "runner" else (0.24 if archetype == "brute" else 0.18)
 			if arm_l != null: arm_l.rotation.x = sin(_anim_t) * arm_amp
 			if arm_r != null: arm_r.rotation.x = -sin(_anim_t) * arm_amp
 			if torso != null:
@@ -501,12 +538,14 @@ func _animate(delta: float, speed: float) -> void:
 				if archetype == "runner":
 					torso.rotation.x = 0.42 + sin(_anim_t * 2.0) * 0.05
 	else:
-		# Subtle idle breathing/sway
+		# Subtle idle breathing/sway so live world & title screen feel alive
+		if leg_l != null: leg_l.rotation.x = lerpf(leg_l.rotation.x, 0.0, delta * 6.0)
+		if leg_r != null: leg_r.rotation.x = lerpf(leg_r.rotation.x, 0.0, delta * 6.0)
 		if torso != null and archetype != "runner" and archetype != "crawler":
-			torso.rotation.z = sin(_anim_t * 0.5) * 0.03
+			torso.rotation.z = sin(_anim_t * 0.55) * 0.035
 
 	if head != null and archetype != "crawler":
-		head.rotation.y = sin(_anim_t * 0.35) * 0.08
+		head.rotation.y = sin(_anim_t * 0.35) * 0.09
 
 	if _shield_node != null:
 		if _shield_kick > 0.0:
@@ -664,15 +703,22 @@ func _die(is_headshot: bool) -> void:
 		lp.position = global_position
 		get_parent().add_child(lp)
 
+	# Smooth ragdoll-like collapse & arm flail resting above the asphalt
 	var root_vis: Node3D = _rig["root"] as Node3D
+	var arm_l: Node3D = _rig.get("arm_l") as Node3D
+	var arm_r: Node3D = _rig.get("arm_r") as Node3D
 	var fall_angle: float = -PI * 0.48
-	# Slight sideways tip away from last hit direction
 	var local_dir: Vector3 = global_transform.basis.inverse() * _last_hit_dir
-	var side_tilt: float = clampf(local_dir.x * 0.35, -0.35, 0.35)
+	var side_tilt: float = clampf(local_dir.x * 0.42, -0.42, 0.42)
 	var tw := create_tween()
 	tw.set_parallel(true)
-	tw.tween_property(root_vis, "rotation:x", fall_angle, 0.26).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_QUAD)
-	tw.tween_property(root_vis, "rotation:z", side_tilt, 0.26)
-	tw.chain().tween_interval(1.0)
-	tw.tween_property(root_vis, "position:y", -0.45, 0.45)
+	tw.tween_property(root_vis, "rotation:x", fall_angle, 0.28).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_QUAD)
+	tw.tween_property(root_vis, "rotation:z", side_tilt, 0.28)
+	tw.tween_property(root_vis, "position:y", 0.14, 0.28)
+	if arm_l != null:
+		tw.tween_property(arm_l, "rotation:z", -0.85, 0.26)
+	if arm_r != null:
+		tw.tween_property(arm_r, "rotation:z", 0.85, 0.26)
+	tw.chain().tween_interval(1.1)
+	tw.tween_property(root_vis, "position:y", -0.35, 0.45)
 	tw.chain().tween_callback(queue_free)

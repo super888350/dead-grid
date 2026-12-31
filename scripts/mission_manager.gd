@@ -1,6 +1,6 @@
 class_name MissionManager
 extends Node
-## Story mission chain across 6 open-world landmarks + repeatable side supply contracts + pulsing sky beacons + horde alert waves.
+## Story mission chain across 6 handcrafted arenas + L4D-style Build-Up/Peak/Relax pacing + Extraction holdout + compass helper + supply drops.
 
 const STORY_QUESTS := [
 	{
@@ -71,6 +71,8 @@ const STORY_QUESTS := [
 	}
 ]
 
+const EXTRACTION_HOLDOUT_DURATION := 25.0
+
 var _world_node: Node3D
 var _active_quest_pickup: LootPickup = null
 var _quest_beacon_root: Node3D = null
@@ -78,6 +80,15 @@ var _active_supply_pickup: LootPickup = null
 var _beacon_pulse_time: float = 0.0
 var _supply_timer: float = 85.0
 var _supply_count: int = 0
+
+# L4D-style pacing director: "buildup" -> "peak" -> "relax"
+var _pacing_state: String = "buildup"
+var _pacing_timer: float = 0.0
+
+# Optional Extraction holdout climax state
+var _holdout_active: bool = false
+var _holdout_timer: float = 0.0
+var _holdout_wave_timer: float = 0.0
 
 
 func _ready() -> void:
@@ -92,20 +103,71 @@ func setup(world_node: Node3D) -> void:
 func _process(delta: float) -> void:
 	if _world_node == null:
 		return
+
 	_beacon_pulse_time += delta
 	if is_instance_valid(_quest_beacon_root):
-		var pulse: float = 0.82 + sin(_beacon_pulse_time * 3.4) * 0.24
+		var pulse: float = 0.84 + sin(_beacon_pulse_time * 3.2) * 0.2
 		_quest_beacon_root.scale = Vector3(pulse, 1.0, pulse)
-		_quest_beacon_root.rotation.y += delta * 0.8
+		_quest_beacon_root.rotation.y += delta * 0.75
 
-	_supply_timer -= delta
-	if _supply_timer <= 0.0:
-		_supply_timer = randf_range(85.0, 130.0)
-		_spawn_random_supply_drop()
+	# Pacing state transitions (Peak -> Relax -> Build-Up)
+	if _pacing_state != "buildup":
+		_pacing_timer -= delta
+		if _pacing_timer <= 0.0:
+			if _pacing_state == "peak":
+				_pacing_state = "relax"
+				_pacing_timer = 16.0
+				GameState.push_notification("WAVE CLEARED — BREATHE & RESUPPLY", Color(0.55, 0.92, 0.78))
+			else:
+				_pacing_state = "buildup"
+
+	# Optional Extraction holdout climax wave ticker
+	if _holdout_active:
+		_holdout_timer -= delta
+		_holdout_wave_timer -= delta
+		if _holdout_wave_timer <= 0.0:
+			_holdout_wave_timer = 7.5
+			var ext_pos := Vector3(0.0, 0.0, -224.0)
+			_trigger_horde_alert(ext_pos, 3, randf() < 0.35)
+		if _holdout_timer <= 0.0:
+			_holdout_active = false
+			if not GameState.game_completed:
+				complete_quest_item("extraction_beacon", "Extraction Helipad")
+
+	# Pause random supply drops during intense holdout
+	if not _holdout_active:
+		_supply_timer -= delta
+		if _supply_timer <= 0.0:
+			_supply_timer = randf_range(85.0, 130.0)
+			_spawn_random_supply_drop()
 
 	# Clean stale side mission entry if crate was collected or freed
 	if not GameState.side_mission.is_empty() and not is_instance_valid(_active_supply_pickup):
 		GameState.side_mission = {}
+
+
+func get_pacing_state() -> String:
+	return _pacing_state
+
+
+func is_holdout_active() -> bool:
+	return _holdout_active
+
+
+func get_holdout_remaining() -> float:
+	return maxf(0.0, _holdout_timer)
+
+
+func start_extraction_holdout(duration: float = EXTRACTION_HOLDOUT_DURATION) -> void:
+	if _holdout_active or GameState.game_completed:
+		return
+	_holdout_active = true
+	_holdout_timer = duration
+	_holdout_wave_timer = 5.0
+	_pacing_state = "peak"
+	_pacing_timer = duration + 4.0
+	GameState.push_notification("EVAC INBOUND — HOLD HELIPAD (%ds)!" % int(duration), Color(0.32, 1.0, 0.62))
+	_trigger_horde_alert(Vector3(0.0, 0.0, -224.0), 5, true)
 
 
 func get_current_quest() -> Dictionary:
@@ -119,6 +181,36 @@ func get_current_quest() -> Dictionary:
 			"target": GameState.safehouse_pos
 		}
 	return STORY_QUESTS[GameState.quest_index]
+
+
+func get_objective_compass_info(from_pos: Vector3) -> Dictionary:
+	var target: Vector3 = GameState.safehouse_pos
+	var landmark: String = "SAFEHOUSE"
+	var is_side: bool = false
+
+	if _holdout_active:
+		target = Vector3(0.0, 0.0, -224.0)
+		landmark = "HOLD HELIPAD • %ds" % int(ceilf(_holdout_timer))
+	elif GameState.quest_index < STORY_QUESTS.size():
+		var q: Dictionary = STORY_QUESTS[GameState.quest_index]
+		target = q["target"]
+		landmark = str(q.get("landmark", "OBJECTIVE")).to_upper()
+	elif not GameState.side_mission.is_empty():
+		target = GameState.side_mission.get("target", GameState.safehouse_pos)
+		landmark = "SUPPLY DROP"
+		is_side = true
+
+	var delta_v := Vector3(target.x - from_pos.x, 0.0, target.z - from_pos.z)
+	var dist_m: int = int(roundf(delta_v.length()))
+	var dir_str: String = _get_compass_direction(delta_v) if dist_m > 6 else "HERE"
+	return {
+		"landmark": landmark,
+		"direction": dir_str,
+		"distance_m": dist_m,
+		"text": "%s • %s • %dm" % [dir_str, landmark, dist_m] if not _holdout_active else landmark,
+		"target": target,
+		"is_side": is_side
+	}
 
 
 func _spawn_current_quest() -> void:
@@ -142,8 +234,8 @@ func _spawn_current_quest() -> void:
 	_world_node.add_child(p)
 	_active_quest_pickup = p
 
-	# Tall skyward pulsing light beacon pillar so players spot objectives across the 56m city grid
-	_quest_beacon_root = _build_sky_beacon(Color(1.0, 0.84, 0.22), 46.0, 0.55)
+	# Restrained skyward pulsing light beacon pillar (visible across 56m chunks without bloom blowout)
+	_quest_beacon_root = _build_sky_beacon(Color(1.0, 0.84, 0.24), 44.0, 0.5)
 	p.add_child(_quest_beacon_root)
 
 	GameState.quest_updated.emit(q)
@@ -157,19 +249,19 @@ func _build_sky_beacon(col: Color, height: float, outer_radius: float) -> Node3D
 	inner_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	inner_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	inner_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-	inner_mat.albedo_color = Color(col.r, col.g, col.b, 0.55)
+	inner_mat.albedo_color = Color(col.r, col.g, col.b, 0.34)
 	inner_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 
 	var outer_mat := StandardMaterial3D.new()
 	outer_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	outer_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	outer_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-	outer_mat.albedo_color = Color(col.r, col.g, col.b, 0.16)
+	outer_mat.albedo_color = Color(col.r, col.g, col.b, 0.10)
 	outer_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 
 	var inner_cyl := CylinderMesh.new()
 	inner_cyl.top_radius = outer_radius * 0.18
-	inner_cyl.bottom_radius = outer_radius * 0.28
+	inner_cyl.bottom_radius = outer_radius * 0.26
 	inner_cyl.height = height
 	inner_cyl.radial_segments = 10
 	inner_cyl.material = inner_mat
@@ -179,7 +271,7 @@ func _build_sky_beacon(col: Color, height: float, outer_radius: float) -> Node3D
 	root.add_child(inner_mi)
 
 	var outer_cyl := CylinderMesh.new()
-	outer_cyl.top_radius = outer_radius * 1.15
+	outer_cyl.top_radius = outer_radius * 1.1
 	outer_cyl.bottom_radius = outer_radius
 	outer_cyl.height = height
 	outer_cyl.radial_segments = 12
@@ -191,7 +283,7 @@ func _build_sky_beacon(col: Color, height: float, outer_radius: float) -> Node3D
 
 	# Elevated diamond marker visible above rooftops
 	var diamond := BoxMesh.new()
-	diamond.size = Vector3(1.15, 1.15, 1.15)
+	diamond.size = Vector3(1.1, 1.1, 1.1)
 	diamond.material = inner_mat
 	var dmi := MeshInstance3D.new()
 	dmi.mesh = diamond
@@ -211,13 +303,16 @@ func complete_quest_item(quest_id: String, landmark_name: String) -> void:
 	if is_instance_valid(_active_quest_pickup):
 		claim_pos = _active_quest_pickup.global_position
 
+	_holdout_active = false
 	GameState.quest_items_collected.append(quest_id)
 	GameState.scrap_parts += 25
 	GameState.reserve_ammo["556"] += 24
 	GameState.medkits += 1
 	GameState.push_notification("OBJECTIVE COMPLETE: %s (+25 SCRAP)" % landmark_name.to_upper(), Color(1.0, 0.88, 0.25))
 
-	# Trigger tense horde alert wave on key story claims
+	# L4D-style Peak wave on story claim -> auto-transitions into Relax breathing window
+	_pacing_state = "peak"
+	_pacing_timer = 18.0
 	_trigger_horde_alert(claim_pos, int(q.get("horde_count", 3)), bool(q.get("spawn_brute", false)))
 
 	GameState.quest_index += 1
@@ -291,7 +386,7 @@ func _spawn_random_supply_drop() -> void:
 	p.loot_type = "supply_crate"
 	p.position = drop_pos
 	_world_node.add_child(p)
-	p.add_child(_build_sky_beacon(Color(0.26, 0.96, 1.0), 30.0, 0.42))
+	p.add_child(_build_sky_beacon(Color(0.26, 0.96, 1.0), 28.0, 0.38))
 	_active_supply_pickup = p
 
 	_supply_count += 1

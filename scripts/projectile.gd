@@ -123,6 +123,7 @@ func _trigger() -> void:
 				player.call("add_camera_shake", 0.62)
 		"molotov":
 			AudioSynth.play("explosion", -5.5, 0.25)
+			AudioSynth.play("molotov_burn", -9.0, 0.1)
 			_spawn_flash(Color(1.0, 0.4, 0.08), 12.0, 6.0)
 			_spawn_scorch_disc(3.9, Color(0.14, 0.07, 0.04, 0.78))
 			var fire_mat := MeshFactory.make_cel_material(Color(1.0, 0.42, 0.1), 0.1, Color(1.0, 0.36, 0.06), 3.4, 0.0)
@@ -134,6 +135,7 @@ func _trigger() -> void:
 			_visual.visible = false
 			_effect_time = 7.8
 			_attract_zombies(40.0)
+			_apply_aoe_damage(4.8, 22.0, false)
 		"flare":
 			AudioSynth.play("flare", -4.5)
 			add_to_group("flares")
@@ -236,6 +238,14 @@ func _apply_aoe_damage(radius: float, dmg: float, emit_feedback: bool) -> void:
 					var arch: String = str(z.get("archetype"))
 					var label: String = "%s BLAST" % arch.to_upper() if kind == "grenade" else "%s BURNED" % arch.to_upper()
 					GameState.emit_hit_confirmed(false, true, label, arch in ["brute", "riot"])
+	# Trigger nearby explosive hazard barrels!
+	for b in get_tree().get_nodes_in_group("explosive_barrels"):
+		if b is Node3D and is_instance_valid(b):
+			var bd := b as Node3D
+			var bdist: float = bd.global_position.distance_to(global_position)
+			if bdist <= radius and b.has_method("take_damage"):
+				var bfalloff: float = 1.0 - (bdist / (radius * 1.35))
+				b.call("take_damage", dmg * maxf(0.35, bfalloff), false, global_position)
 	if any_hit and (emit_feedback or any_kill):
 		if any_kill:
 			AudioSynth.play("kill_chime", -5.5, 0.08)

@@ -1,8 +1,13 @@
 class_name HUDController
 extends CanvasLayer
-## Sleek PUBG/CoD-Mobile style multitouch landscape HUD with rotating road-grid mini-radar,
-## dynamic spreading crosshair + hitmarker, damage vignette + directional arc, kill feed,
-## contextual vehicle HUD, and upgraded Workbench/Settings modals.
+## Launch-ready PUBG/CoD-Mobile style multitouch landscape HUD for Dead Grid.
+## Features a live 3D Title Screen overlay, top-center Objective Compass clear of RadioSubtitleCard,
+## contextual first-use onboarding hints, rotating road-grid mini-radar, dynamic crosshair/hitmarker,
+## red damage vignette + directional arc, kill feed, vehicle HUD, 2-column Workbench,
+## full Pause/Settings menu (volume sliders, aim assist, FPS counter, 2-tap reset), and Victory summary.
+
+signal game_started
+signal title_state_changed(in_title: bool)
 
 
 static func _set_anchored(ctrl: Control, ax: float, ay: float, ox: float, oy: float, w: float, h: float) -> void:
@@ -64,7 +69,6 @@ class RadarView:
 		var r: float = minf(size.x, size.y) * 0.46
 		var now_s: float = float(Time.get_ticks_msec()) * 0.001
 
-		# Translucent tactical radar plate
 		draw_circle(c, r + 2.0, Color(0.02, 0.04, 0.08, 0.65))
 		draw_circle(c, r, Color(0.05, 0.08, 0.13, 0.68))
 
@@ -79,7 +83,6 @@ class RadarView:
 			var base_cx: int = int(floor((player.global_position.x + chunk_sz * 0.5) / chunk_sz))
 			var base_cz: int = int(floor((player.global_position.z + chunk_sz * 0.5) / chunk_sz))
 
-			# Aligned city road grid lines (every chunk boundary/center line at CHUNK_SIZE = 56m)
 			for i in range(-2, 3):
 				var wx: float = float(base_cx + i) * chunk_sz
 				var p0 := _world_to_local(Vector3(wx, 0.0, player.global_position.z - RADAR_RANGE_M * 1.6), yaw, scale_m)
@@ -93,7 +96,6 @@ class RadarView:
 				_draw_clipped_line(c, q0, q1, r - 2.0, road_col, road_w_px)
 				_draw_clipped_line(c, q0, q1, r - 2.0, lane_col, 1.0)
 
-			# Range ring & subtle forward FOV wedge
 			draw_arc(c, r * 0.5, 0.0, TAU, 36, Color(0.45, 0.62, 0.78, 0.22), 1.0)
 			var fov_pts := PackedVector2Array([c])
 			for s in range(9):
@@ -101,7 +103,6 @@ class RadarView:
 				fov_pts.append(c + Vector2(cos(ang), sin(ang)) * (r * 0.42))
 			draw_colored_polygon(fov_pts, Color(0.32, 0.88, 1.0, 0.09))
 
-			# Landmark icons
 			var font: Font = ThemeDB.fallback_font
 			for coord_v in WorldManager.LANDMARKS.keys():
 				var coord: Vector2i = coord_v
@@ -117,7 +118,6 @@ class RadarView:
 					if font:
 						draw_string(font, lp + Vector2(-3.5, 3.5), str(info["code"]), HORIZONTAL_ALIGNMENT_CENTER, -1, 9, lcol)
 
-			# Flares (pulsing orange)
 			for fl in get_tree().get_nodes_in_group("flares"):
 				if fl is Node3D:
 					var floc: Vector2 = _world_to_local(fl.global_position, yaw, scale_m)
@@ -127,7 +127,6 @@ class RadarView:
 						draw_circle(fp, fr + 2.5, Color(1.0, 0.45, 0.12, 0.32))
 						draw_circle(fp, fr, Color(1.0, 0.58, 0.15, 0.95))
 
-			# Vehicles (cyan-amber squares)
 			for v in get_tree().get_nodes_in_group("vehicles"):
 				if v is Node3D:
 					var vloc: Vector2 = _world_to_local(v.global_position, yaw, scale_m)
@@ -137,7 +136,6 @@ class RadarView:
 					draw_rect(Rect2(vp - Vector2(4, 4), Vector2(8, 8)), Color(0.06, 0.1, 0.14, 0.9))
 					draw_rect(Rect2(vp - Vector2(3, 3), Vector2(6, 6)), Color(0.32, 0.92, 1.0, 0.95))
 
-			# Zombies (archetype-coded blips)
 			for z in get_tree().get_nodes_in_group("zombies"):
 				if z is Node3D:
 					var zloc: Vector2 = _world_to_local(z.global_position, yaw, scale_m)
@@ -161,11 +159,9 @@ class RadarView:
 						_:
 							draw_circle(zp, 2.4, Color(0.95, 0.26, 0.24, 0.86))
 
-			# Dropped backpack (magenta pulsing diamond)
 			if GameState.has_dropped_bag:
 				var bloc: Vector2 = _world_to_local(GameState.dropped_bag_pos, yaw, scale_m)
-				var edge_bag: bool = bloc.length() > r - 7.0
-				if edge_bag:
+				if bloc.length() > r - 7.0:
 					bloc = bloc.normalized() * (r - 7.0)
 				var bp: Vector2 = c + bloc
 				var bs: float = 4.5 + sin(now_s * 6.5) * 1.0
@@ -174,7 +170,6 @@ class RadarView:
 					bp + Vector2(0, bs), bp + Vector2(-bs, 0)
 				]), Color(1.0, 0.3, 0.92, 0.96))
 
-			# Active objective beacon (gold dot inside OR pulsing edge arrow outside!)
 			if mission_mgr:
 				var q: Dictionary = mission_mgr.get_current_quest()
 				if q.has("target") and str(q.get("id", "done")) != "done":
@@ -196,7 +191,6 @@ class RadarView:
 						draw_colored_polygon(PackedVector2Array([tip, b1, b2]), Color(1.0, 0.88, 0.22, 0.96))
 						draw_polyline(PackedVector2Array([tip, b1, b2, tip]), Color(0.1, 0.08, 0.02, 0.85), 1.4, true)
 
-			# Cardinal North 'N' marker rotating along rim
 			var north_dir := Vector2(sin(yaw), -cos(yaw))
 			var np: Vector2 = c + north_dir * (r - 1.0)
 			draw_circle(np, 8.5, Color(0.08, 0.11, 0.18, 0.92))
@@ -204,7 +198,6 @@ class RadarView:
 			if font:
 				draw_string(font, np + Vector2(-4.0, 4.0), "N", HORIZONTAL_ALIGNMENT_CENTER, -1, 10, Color(1.0, 0.42, 0.36))
 
-		# Outer ring & player chevron
 		draw_arc(c, r, 0.0, TAU, 56, Color(0.56, 0.72, 0.88, 0.72), 2.0)
 		draw_colored_polygon(PackedVector2Array([
 			c + Vector2(0, -6.5), c + Vector2(-4.8, 5.0), c + Vector2(0, 2.5), c + Vector2(4.8, 5.0)
@@ -214,7 +207,7 @@ class RadarView:
 class CrosshairView:
 	extends Control
 	var gap: float = 8.0
-	var reload_progress: float = -1.0 # < 0 means not reloading
+	var reload_progress: float = -1.0
 	var is_ads: bool = false
 	var _hit_timer: float = 0.0
 	var _hit_duration: float = 0.18
@@ -240,23 +233,18 @@ class CrosshairView:
 		var fg := Color(0.95, 0.98, 1.0, 0.92) if not is_ads else Color(0.45, 0.96, 1.0, 0.95)
 		var bg := Color(0.02, 0.04, 0.06, 0.68)
 
-		# Center dot
 		draw_circle(c, 2.4, bg)
 		draw_circle(c, 1.5, fg)
-
-		# 4 dynamic spreading ticks with crisp shadow outline
 		for dir in [Vector2.UP, Vector2.DOWN, Vector2.LEFT, Vector2.RIGHT]:
 			var p0: Vector2 = c + dir * g
 			var p1: Vector2 = c + dir * (g + tick_len)
 			draw_line(p0, p1, bg, 4.0)
 			draw_line(p0, p1, fg, 2.0)
 
-		# Reload sweep arc around center
 		if reload_progress >= 0.0 and reload_progress <= 1.0:
 			draw_arc(c, 18.0, -PI * 0.5, -PI * 0.5 + TAU, 32, Color(0.05, 0.08, 0.12, 0.55), 3.0)
 			draw_arc(c, 18.0, -PI * 0.5, -PI * 0.5 + TAU * reload_progress, 32, Color(1.0, 0.85, 0.25, 0.95), 2.8)
 
-		# Animated hitmarker X (white hit tick vs crimson/gold headshot/kill X)
 		if _hit_timer > 0.0:
 			var t: float = _hit_timer / _hit_duration
 			var pop: float = 1.0 + (1.0 - t) * (0.45 if _hit_kill else 0.22)
@@ -275,8 +263,7 @@ class CrosshairView:
 				draw_line(c + dn * inner, c + dn * outer, Color(0.05, 0.02, 0.02, hcol.a * 0.75), lw + 2.0)
 				draw_line(c + dn * inner, c + dn * outer, hcol, lw)
 			if _hit_kill:
-				var ring_r: float = (10.0 + (1.0 - t) * 14.0)
-				draw_arc(c, ring_r, 0.0, TAU, 24, Color(1.0, 0.22, 0.24, hcol.a * 0.55), 1.6)
+				draw_arc(c, 10.0 + (1.0 - t) * 14.0, 0.0, TAU, 24, Color(1.0, 0.22, 0.24, hcol.a * 0.55), 1.6)
 
 
 class DamageVignette:
@@ -314,14 +301,13 @@ class DamageVignette:
 			var bands: int = 4
 			for i in range(bands):
 				var frac: float = float(bands - i) / float(bands)
-				var bw: float = (22.0 + float(i) * 28.0)
+				var bw: float = 22.0 + float(i) * 28.0
 				var col := Color(0.88, 0.08, 0.1, a * frac * 0.34)
 				draw_rect(Rect2(0, 0, w, bw), col)
 				draw_rect(Rect2(0, h - bw, w, bw), col)
 				draw_rect(Rect2(0, bw, bw, maxf(0.0, h - bw * 2.0)), col)
 				draw_rect(Rect2(w - bw, bw, bw, maxf(0.0, h - bw * 2.0)), col)
 
-		# Directional red arc around screen center pointing toward damage source
 		if dir_timer > 0.0:
 			var c: Vector2 = size * 0.5
 			var da: float = clampf(dir_timer / 0.72, 0.0, 1.0)
@@ -397,6 +383,13 @@ var _player: PlayerController
 var _world_mgr: WorldManager
 var _mission_mgr: MissionManager
 
+# Top-level UI containers
+var _gameplay_root: Control
+var _title_overlay: Control
+var _title_continue_btn: Button
+var _title_new_btn: Button
+
+# Gameplay widgets
 var _hp_bar: ProgressBar
 var _hp_val_lbl: Label
 var _stam_bar: ProgressBar
@@ -406,6 +399,14 @@ var _noise_bar: ProgressBar
 var _clock_lbl: Label
 var _quest_lbl: Label
 var _stats_chip_lbl: Label
+var _fps_chip: PanelContainer
+var _fps_lbl: Label
+var _compass_panel: PanelContainer
+var _compass_lbl: Label
+var _onboard_panel: PanelContainer
+var _onboard_timer: float = 0.0
+var _onboard_done: bool = false
+
 var _ammo_lbl: Label
 var _weapon_slots_box: HBoxContainer
 var _cam_lbl: Label
@@ -428,6 +429,7 @@ var _veh_speed_lbl: Label
 var _veh_fuel_bar: ProgressBar
 var _veh_light_btn: Button
 
+# Workbench modal
 var _bag_panel: PanelContainer
 var _bag_scrap_lbl: Label
 var _bag_weapon_btns: Dictionary = {}
@@ -440,33 +442,52 @@ var _bag_cons_btns: Dictionary = {}
 var _bag_att_btns: Dictionary = {}
 var _bag_info_lbl: Label
 
+# Pause / Settings modal
 var _menu_panel: PanelContainer
 var _gfx_btns: Dictionary = {}
 var _audio_btn: Button
+var _aim_assist_btn: Button
+var _fps_toggle_btn: Button
+var _vol_sliders: Dictionary = {}
+var _vol_val_lbls: Dictionary = {}
 var _sens_lbl: Label
+var _reset_confirm_btn: Button
+var _reset_confirm_timer: float = 0.0
+var _local_show_fps: bool = false
+var _local_aim_assist: bool = true
+
+# Victory & Death overlays
 var _victory_panel: PanelContainer
 var _victory_stats_lbl: Label
-var _death_banner: Label
+var _death_panel: PanelContainer
+var _death_stats_lbl: Label
 var _death_timer: float = 0.0
 
+# State
+var _in_title: bool = true
 var _look_touch_idx: int = -1
 var _last_look_pos: Vector2 = Vector2.ZERO
 var _veh_steer: float = 0.0
 var _veh_throttle: float = 0.0
 var _active_vehicle: VehicleController = null
-
 var _smoothed_gap: float = 8.0
 var _prev_hp: float = 100.0
 var _prev_kills: int = 0
-var _safe_pad := Vector4(18.0, 14.0, 18.0, 14.0) # left, top, right, bottom
+var _safe_pad := Vector4(18.0, 14.0, 18.0, 14.0)
 
 
 func _ready() -> void:
+	process_mode = Node.PROCESS_MODE_ALWAYS
 	add_to_group("hud")
 	_compute_safe_padding()
 	_prev_hp = GameState.hp
 	_prev_kills = GameState.kills
+	if "show_fps" in GameState:
+		_local_show_fps = bool(GameState.get("show_fps"))
+	if "aim_assist_enabled" in GameState:
+		_local_aim_assist = bool(GameState.get("aim_assist_enabled"))
 	_build_ui()
+	_sync_volume_bus_defaults()
 
 	GameState.stats_changed.connect(_refresh_stats)
 	GameState.inventory_changed.connect(_refresh_inventory)
@@ -477,13 +498,21 @@ func _ready() -> void:
 	GameState.graphics_changed.connect(func(_p: String) -> void: _refresh_menu_state())
 	GameState.game_won.connect(_on_game_won)
 
-	# Connect optional combat-feel signals from @guns safely
 	if GameState.has_signal("hit_confirmed"):
 		GameState.connect("hit_confirmed", Callable(self, "_on_hit_confirmed"))
 	if GameState.has_signal("damage_taken"):
 		GameState.connect("damage_taken", Callable(self, "_on_damage_taken"))
 	if GameState.has_signal("kill_feed_event"):
 		GameState.connect("kill_feed_event", Callable(self, "_on_kill_feed_event"))
+	if GameState.has_signal("settings_changed"):
+		GameState.connect("settings_changed", Callable(self, "_refresh_menu_state"))
+
+	_apply_title_visibility()
+
+
+func _exit_tree() -> void:
+	if get_tree() and get_tree().paused:
+		get_tree().paused = false
 
 
 func _compute_safe_padding() -> void:
@@ -522,10 +551,94 @@ func bind(player: PlayerController, world_mgr: WorldManager, mission_mgr: Missio
 	_refresh_quest()
 	_refresh_clock()
 	_refresh_menu_state()
+	_refresh_title_buttons()
+
+
+func is_in_title() -> bool:
+	return _in_title
+
+
+func is_modal_open() -> bool:
+	return (_menu_panel != null and _menu_panel.visible) or (_bag_panel != null and _bag_panel.visible) or (_victory_panel != null and _victory_panel.visible)
+
+
+func start_game() -> void:
+	if not _in_title and not _menu_panel.visible:
+		return
+	_in_title = false
+	_menu_panel.visible = false
+	_bag_panel.visible = false
+	_victory_panel.visible = false
+	if get_tree().paused:
+		get_tree().paused = false
+	_apply_title_visibility()
+	_play_ui_sfx("ui_click")
+
+	if GameState.kills == 0 and GameState.quest_index == 0 and not _onboard_done:
+		_onboard_panel.visible = true
+		_onboard_panel.modulate.a = 1.0
+		_onboard_timer = 18.0
+	else:
+		_onboard_panel.visible = false
+
+	title_state_changed.emit(false)
+	game_started.emit()
+
+
+func show_title_screen() -> void:
+	_in_title = true
+	_menu_panel.visible = false
+	_bag_panel.visible = false
+	_victory_panel.visible = false
+	_death_panel.visible = false
+	_onboard_panel.visible = false
+	_reset_confirm_timer = 0.0
+	if get_tree().paused:
+		get_tree().paused = false
+	if _player:
+		_player.is_firing = false
+		_player.move_input = Vector2.ZERO
+	_veh_steer = 0.0
+	_veh_throttle = 0.0
+	_refresh_title_buttons()
+	_apply_title_visibility()
+	title_state_changed.emit(true)
+
+
+func _apply_title_visibility() -> void:
+	if _title_overlay:
+		_title_overlay.visible = _in_title
+	if _gameplay_root:
+		_gameplay_root.visible = not _in_title
+
+
+func _refresh_title_buttons() -> void:
+	var has_save: bool = FileAccess.file_exists(GameState.SAVE_PATH)
+	if _title_continue_btn:
+		_title_continue_btn.text = "CONTINUE  (DAY %02d)" % GameState.day if has_save else "PLAY"
+	if _title_new_btn:
+		_title_new_btn.visible = has_save
 
 
 func _process(delta: float) -> void:
-	if _player:
+	# Reset 2-tap New Game confirm timeout
+	if _reset_confirm_timer > 0.0:
+		_reset_confirm_timer -= delta
+		if _reset_confirm_timer <= 0.0 and _reset_confirm_btn:
+			_reset_confirm_btn.text = "NEW GAME (RESET SAVE)"
+			_reset_confirm_btn.modulate = Color.WHITE
+
+	# FPS chip update
+	var fps_on: bool = bool(GameState.get("show_fps")) if "show_fps" in GameState else _local_show_fps
+	if _fps_chip:
+		_fps_chip.visible = fps_on and not _in_title
+		if _fps_chip.visible and _fps_lbl:
+			_fps_lbl.text = "FPS: %d" % Engine.get_frames_per_second()
+
+	if _in_title:
+		return
+
+	if _player and not get_tree().paused:
 		if _active_vehicle == null:
 			_player.move_input = _joystick.output
 		else:
@@ -533,15 +646,30 @@ func _process(delta: float) -> void:
 			_veh_speed_lbl.text = "%d KM/H" % _active_vehicle.get_speed_kmh()
 			_veh_fuel_bar.value = _active_vehicle.fuel
 			if _veh_light_btn:
-				var l_on: bool = _active_vehicle.headlights_on
-				_veh_light_btn.text = "LTS*" if l_on else "LTS"
+				_veh_light_btn.text = "LTS*" if _active_vehicle.headlights_on else "LTS"
 		_update_crosshair(delta)
 		if _flash_btn and "_flashlight" in _player and _player._flashlight != null:
 			_flash_btn.modulate = Color(1.0, 0.94, 0.62, 1.0) if _player._flashlight.visible else Color(0.85, 0.9, 0.98, 0.85)
+
+		# Dismiss onboarding hint cleanly once player moves, aims, or fires; hide under modals/interact prompt
+		if _onboard_panel:
+			if is_modal_open() or (_interact_btn and _interact_btn.visible):
+				_onboard_panel.visible = false
+			elif _onboard_timer > 0.0:
+				_onboard_panel.visible = true
+				var moved: bool = _joystick.output.length() > 0.16 or Vector2(_player.velocity.x, _player.velocity.z).length() > 0.6
+				if moved or _look_touch_idx != -1 or _player.is_firing:
+					_onboard_done = true
+					_onboard_timer = minf(_onboard_timer, 0.9)
+				_onboard_timer -= delta
+				if _onboard_timer <= 0.0:
+					_onboard_panel.visible = false
+				elif _onboard_timer < 0.9:
+					_onboard_panel.modulate.a = clampf(_onboard_timer / 0.9, 0.0, 1.0)
+
 	_refresh_stats()
 	_refresh_quest()
 
-	# Low-HP pulsing edge border
 	if GameState.hp < 32.0:
 		var sev: float = clampf((32.0 - GameState.hp) / 32.0, 0.0, 1.0)
 		var pulse: float = 0.55 + 0.45 * sin(float(Time.get_ticks_msec()) * 0.0085)
@@ -556,9 +684,8 @@ func _process(delta: float) -> void:
 	if _death_timer > 0.0:
 		_death_timer -= delta
 		if _death_timer <= 0.0:
-			_death_banner.visible = false
+			_death_panel.visible = false
 
-	# Update fading kill feed popups
 	if not _kill_feed_entries.is_empty():
 		var expired: bool = false
 		for entry in _kill_feed_entries:
@@ -607,7 +734,7 @@ func _update_crosshair(delta: float) -> void:
 
 
 func _input(event: InputEvent) -> void:
-	if _bag_panel.visible or _menu_panel.visible or _victory_panel.visible:
+	if _in_title or _bag_panel.visible or _menu_panel.visible or _victory_panel.visible:
 		return
 	var vw: float = get_viewport().get_visible_rect().size.x
 	if event is InputEventScreenTouch:
@@ -623,9 +750,59 @@ func _input(event: InputEvent) -> void:
 			_player.add_look_delta(delta_px)
 
 
+func _play_ui_sfx(key: String = "ui_click") -> void:
+	if not GameState.audio_enabled:
+		return
+	if "_sfx" in AudioSynth and (AudioSynth.get("_sfx") as Dictionary).has(key):
+		AudioSynth.play(key, -6.0)
+	else:
+		AudioSynth.play("pickup", -14.0)
+
+
+func _sync_volume_bus_defaults() -> void:
+	for pair in [
+		["master_vol", "set_master_volume", 0.85],
+		["sfx_vol", "set_sfx_volume", 0.9],
+		["music_vol", "set_music_volume", 0.55],
+		["voice_vol", "set_voice_volume", 1.0]
+	]:
+		var prop: String = pair[0]
+		var meth: String = pair[1]
+		var v: float = float(GameState.get(prop)) if prop in GameState else float(pair[2])
+		if AudioSynth.has_method(meth):
+			AudioSynth.call(meth, v)
+
+
+func _apply_volume(kind: String, val: float) -> void:
+	var cval: float = clampf(val, 0.0, 1.0)
+	match kind:
+		"master":
+			if "master_vol" in GameState:
+				GameState.set("master_vol", cval)
+			if AudioSynth.has_method("set_master_volume"):
+				AudioSynth.call("set_master_volume", cval)
+		"sfx":
+			if "sfx_vol" in GameState:
+				GameState.set("sfx_vol", cval)
+			if AudioSynth.has_method("set_sfx_volume"):
+				AudioSynth.call("set_sfx_volume", cval)
+		"music":
+			if "music_vol" in GameState:
+				GameState.set("music_vol", cval)
+			if AudioSynth.has_method("set_music_volume"):
+				AudioSynth.call("set_music_volume", cval)
+		"voice":
+			if "voice_vol" in GameState:
+				GameState.set("voice_vol", cval)
+			if AudioSynth.has_method("set_voice_volume"):
+				AudioSynth.call("set_voice_volume", cval)
+	if _vol_val_lbls.has(kind):
+		(_vol_val_lbls[kind] as Label).text = "%d%%" % int(round(cval * 100.0))
+
+
 func _make_modal_style(border_col: Color = Color(0.36, 0.72, 0.92, 0.72)) -> StyleBoxFlat:
 	var st := StyleBoxFlat.new()
-	st.bg_color = Color(0.05, 0.08, 0.13, 0.93)
+	st.bg_color = Color(0.05, 0.08, 0.13, 0.94)
 	st.border_color = border_col
 	st.border_width_left = 2
 	st.border_width_right = 2
@@ -656,8 +833,8 @@ func _make_card_style(bg_col: Color = Color(0.04, 0.07, 0.12, 0.54), radius: int
 	st.corner_radius_bottom_right = radius
 	st.content_margin_left = 8
 	st.content_margin_right = 8
-	st.content_margin_top = 6
-	st.content_margin_bottom = 6
+	st.content_margin_top = 5
+	st.content_margin_bottom = 5
 	return st
 
 
@@ -734,18 +911,23 @@ func _build_ui() -> void:
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(root)
 
-	# Full-screen red damage vignette + directional arc (behind buttons & modals)
+	# --- GAMEPLAY HUD ROOT (hidden during Title Screen) ---
+	_gameplay_root = Control.new()
+	_gameplay_root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_gameplay_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(_gameplay_root)
+
 	_vignette = DamageVignette.new()
 	_vignette.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_vignette.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	root.add_child(_vignette)
+	_gameplay_root.add_child(_vignette)
 
-	# --- TOP-LEFT: Stylized Survival Panel, Clock, Stats Chip & Objective ---
+	# --- TOP-LEFT: Survival Panel, Clock, Stats Chip, Objective & FPS ---
 	var tl_panel := PanelContainer.new()
 	tl_panel.add_theme_stylebox_override("panel", _make_card_style(Color(0.04, 0.07, 0.12, 0.58), 8))
 	tl_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_set_anchored(tl_panel, 0.0, 0.0, _safe_pad.x, _safe_pad.y, 240, 140)
-	root.add_child(tl_panel)
+	_gameplay_root.add_child(tl_panel)
 
 	var tl := VBoxContainer.new()
 	tl.add_theme_constant_override("separation", 3)
@@ -790,35 +972,43 @@ func _build_ui() -> void:
 	_stats_chip_lbl.add_theme_color_override("font_color", Color(0.86, 0.92, 0.98))
 	tl.add_child(_stats_chip_lbl)
 
-	# Separate compact objective strip below top-left card
 	_quest_lbl = Label.new()
-	_quest_lbl.add_theme_font_size_override("font_size", 12)
+	_quest_lbl.add_theme_font_size_override("font_size", 11)
 	_quest_lbl.add_theme_color_override("font_color", Color(0.75, 0.95, 1.0))
 	_quest_lbl.add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.85))
 	_quest_lbl.add_theme_constant_override("shadow_offset_x", 1)
 	_quest_lbl.add_theme_constant_override("shadow_offset_y", 1)
-	_set_anchored(_quest_lbl, 0.0, 0.0, _safe_pad.x + 2.0, _safe_pad.y + 146.0, 340, 24)
-	root.add_child(_quest_lbl)
+	_set_anchored(_quest_lbl, 0.0, 0.0, _safe_pad.x + 2.0, _safe_pad.y + 154.0, 320, 22)
+	_gameplay_root.add_child(_quest_lbl)
 
-	# --- TOP-RIGHT: Rotating Road-Grid Radar + Bag/Menu Buttons + Kill Feed ---
+	_fps_chip = PanelContainer.new()
+	_fps_chip.add_theme_stylebox_override("panel", _make_card_style(Color(0.03, 0.06, 0.1, 0.65), 6))
+	_fps_chip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_fps_chip.visible = false
+	_set_anchored(_fps_chip, 0.0, 0.0, _safe_pad.x, _safe_pad.y + 180.0, 82, 24)
+	_gameplay_root.add_child(_fps_chip)
+	_fps_lbl = Label.new()
+	_fps_lbl.text = "FPS: 60"
+	_fps_lbl.add_theme_font_size_override("font_size", 10)
+	_fps_lbl.add_theme_color_override("font_color", Color(0.45, 1.0, 0.68))
+	_fps_chip.add_child(_fps_lbl)
+
+	# --- TOP-RIGHT: Rotating Road-Grid Radar + Bag/Menu + Kill Feed ---
 	_radar = RadarView.new()
 	_radar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_set_anchored(_radar, 1.0, 0.0, -(_safe_pad.z + 144.0), _safe_pad.y, 144, 144)
-	root.add_child(_radar)
+	_gameplay_root.add_child(_radar)
 
 	var tr_btns := HBoxContainer.new()
 	tr_btns.add_theme_constant_override("separation", 8)
 	_set_anchored(tr_btns, 1.0, 0.0, -(_safe_pad.z + 140.0), _safe_pad.y + 150.0, 140, 34)
-	root.add_child(tr_btns)
+	_gameplay_root.add_child(tr_btns)
 
 	var bag_btn := _make_round_btn("BAG", Vector2(64, 34), Color(0.08, 0.14, 0.22, 0.68))
 	bag_btn.pressed.connect(open_workbench)
 	tr_btns.add_child(bag_btn)
 	var menu_btn := _make_round_btn("MENU", Vector2(64, 34), Color(0.08, 0.12, 0.2, 0.68))
-	menu_btn.pressed.connect(func() -> void:
-		_refresh_menu_state()
-		_menu_panel.visible = not _menu_panel.visible
-	)
+	menu_btn.pressed.connect(func() -> void: open_pause_menu())
 	tr_btns.add_child(menu_btn)
 
 	_kill_feed_box = VBoxContainer.new()
@@ -826,44 +1016,85 @@ func _build_ui() -> void:
 	_kill_feed_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_kill_feed_box.alignment = BoxContainer.ALIGNMENT_BEGIN
 	_set_anchored(_kill_feed_box, 1.0, 0.0, -(_safe_pad.z + 204.0), _safe_pad.y + 192.0, 200, 100)
-	root.add_child(_kill_feed_box)
+	_gameplay_root.add_child(_kill_feed_box)
 
-	# --- CENTER: Dynamic Crosshair/Hitmarker, Toast & Respawn Banner ---
+	# --- TOP-CENTER STACK (clear of RadioSubtitleCard at y=12..68!) ---
+	# 1. Objective Compass Chip: y = safe_top + 62 (76..102)
+	_compass_panel = PanelContainer.new()
+	_compass_panel.add_theme_stylebox_override("panel", _make_card_style(Color(0.04, 0.08, 0.14, 0.62), 10))
+	_compass_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_set_anchored(_compass_panel, 0.5, 0.0, -180.0, _safe_pad.y + 62.0, 360, 24)
+	_gameplay_root.add_child(_compass_panel)
+	_compass_lbl = Label.new()
+	_compass_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_compass_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_compass_lbl.add_theme_font_size_override("font_size", 11)
+	_compass_lbl.add_theme_color_override("font_color", Color(1.0, 0.9, 0.45))
+	_compass_panel.add_child(_compass_lbl)
+
+	# 2. Notification Toast: y = safe_top + 90 (104..132) — zero overlap with Radio card or Compass!
+	_notif_lbl = Label.new()
+	_notif_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_notif_lbl.add_theme_font_size_override("font_size", 14)
+	_notif_lbl.add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.92))
+	_notif_lbl.add_theme_constant_override("shadow_offset_x", 1)
+	_notif_lbl.add_theme_constant_override("shadow_offset_y", 1)
+	_set_anchored(_notif_lbl, 0.5, 0.0, -250.0, _safe_pad.y + 90.0, 500, 28)
+	_gameplay_root.add_child(_notif_lbl)
+
+	# --- CENTER: Dynamic Crosshair & Hitmarker ---
 	_crosshair = CrosshairView.new()
 	_crosshair.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_set_anchored(_crosshair, 0.5, 0.5, -48.0, -48.0, 96, 96)
-	root.add_child(_crosshair)
+	_gameplay_root.add_child(_crosshair)
 
-	_notif_lbl = Label.new()
-	_notif_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_notif_lbl.add_theme_font_size_override("font_size", 15)
-	_notif_lbl.add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.9))
-	_notif_lbl.add_theme_constant_override("shadow_offset_x", 1)
-	_notif_lbl.add_theme_constant_override("shadow_offset_y", 1)
-	_set_anchored(_notif_lbl, 0.5, 0.0, -260.0, _safe_pad.y + 62.0, 520, 32)
-	root.add_child(_notif_lbl)
+	# Respawn / Death Alert Banner (above crosshair, non-blocking)
+	_death_panel = PanelContainer.new()
+	_death_panel.add_theme_stylebox_override("panel", _make_modal_style(Color(1.0, 0.28, 0.58, 0.85)))
+	_death_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_death_panel.visible = false
+	_set_anchored(_death_panel, 0.5, 0.5, -240.0, -148.0, 480, 74)
+	_gameplay_root.add_child(_death_panel)
+	var dvb := VBoxContainer.new()
+	dvb.alignment = BoxContainer.ALIGNMENT_CENTER
+	dvb.add_theme_constant_override("separation", 2)
+	_death_panel.add_child(dvb)
+	var dt := Label.new()
+	dt.text = "DOWNED — RESPAWNED AT SAFEHOUSE"
+	dt.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	dt.add_theme_font_size_override("font_size", 17)
+	dt.add_theme_color_override("font_color", Color(1.0, 0.36, 0.68))
+	dvb.add_child(dt)
+	_death_stats_lbl = Label.new()
+	_death_stats_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_death_stats_lbl.add_theme_font_size_override("font_size", 12)
+	_death_stats_lbl.add_theme_color_override("font_color", Color(0.92, 0.94, 0.98))
+	dvb.add_child(_death_stats_lbl)
 
-	_death_banner = Label.new()
-	_death_banner.text = "RESPAWNED AT SAFEHOUSE — RECOVER YOUR BACKPACK!"
-	_death_banner.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_death_banner.add_theme_font_size_override("font_size", 19)
-	_death_banner.add_theme_color_override("font_color", Color(1.0, 0.35, 0.72))
-	_death_banner.add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.9))
-	_death_banner.visible = false
-	_set_anchored(_death_banner, 0.5, 0.5, -280.0, -108.0, 560, 44)
-	root.add_child(_death_banner)
+	# Minimal first-use onboarding control hint (fades out after first input)
+	_onboard_panel = PanelContainer.new()
+	_onboard_panel.add_theme_stylebox_override("panel", _make_card_style(Color(0.03, 0.06, 0.11, 0.7), 10))
+	_onboard_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_onboard_panel.visible = false
+	_set_anchored(_onboard_panel, 0.5, 1.0, -230.0, -(_safe_pad.w + 114.0), 460, 28)
+	_gameplay_root.add_child(_onboard_panel)
+	var ob_lbl := Label.new()
+	ob_lbl.text = "LEFT STICK MOVE  •  DRAG RIGHT AIM  •  TAP FIRE  •  BAG UPGRADE"
+	ob_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	ob_lbl.add_theme_font_size_override("font_size", 11)
+	ob_lbl.add_theme_color_override("font_color", Color(0.84, 0.94, 1.0))
+	_onboard_panel.add_child(ob_lbl)
 
 	# --- ON-FOOT CONTROLS ---
 	_on_foot_group = Control.new()
 	_on_foot_group.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_on_foot_group.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	root.add_child(_on_foot_group)
+	_gameplay_root.add_child(_on_foot_group)
 
 	_joystick = JoystickView.new()
 	_set_anchored(_joystick, 0.0, 1.0, _safe_pad.x + 8.0, -(_safe_pad.w + 174.0), 164, 164)
 	_on_foot_group.add_child(_joystick)
 
-	# Bottom-center Weapon / Ammo / Quick-Slot Strip
 	var wpanel := PanelContainer.new()
 	wpanel.add_theme_stylebox_override("panel", _make_card_style(Color(0.04, 0.07, 0.12, 0.62), 10))
 	_set_anchored(wpanel, 0.5, 1.0, -118.0, -(_safe_pad.w + 80.0), 236, 76)
@@ -889,14 +1120,13 @@ func _build_ui() -> void:
 	_weapon_slots_box.add_theme_constant_override("separation", 5)
 	wbox.add_child(_weapon_slots_box)
 
-	# Bottom-right Action Cluster (safe-area inset, zero overlap)
 	var br := Control.new()
 	br.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_set_anchored(br, 1.0, 1.0, -(_safe_pad.z + 278.0), -(_safe_pad.w + 250.0), 278, 250)
 	_on_foot_group.add_child(br)
 
-	var fire_btn := _make_round_btn("FIRE", Vector2(94, 94), Color(0.86, 0.2, 0.18, 0.72), Color(1.0, 0.68, 0.62, 0.82))
-	fire_btn.position = Vector2(146, 92)
+	var fire_btn := _make_round_btn("FIRE", Vector2(92, 92), Color(0.86, 0.2, 0.18, 0.72), Color(1.0, 0.68, 0.62, 0.82))
+	fire_btn.position = Vector2(146, 80)
 	fire_btn.add_theme_font_size_override("font_size", 15)
 	fire_btn.button_down.connect(func() -> void: if _player: _player.is_firing = true)
 	fire_btn.button_up.connect(func() -> void: if _player: _player.is_firing = false)
@@ -908,27 +1138,32 @@ func _build_ui() -> void:
 	br.add_child(melee_btn)
 
 	var rld_btn := _make_round_btn("RLD", Vector2(54, 54), Color(0.12, 0.18, 0.24, 0.64))
-	rld_btn.position = Vector2(98, 188)
+	rld_btn.position = Vector2(98, 190)
 	rld_btn.pressed.connect(func() -> void: if _player: _player.start_reload())
 	br.add_child(rld_btn)
 
 	var throw_btn := _make_round_btn("GRN", Vector2(54, 54), Color(0.76, 0.36, 0.12, 0.68), Color(1.0, 0.72, 0.42, 0.75))
-	throw_btn.position = Vector2(166, 190)
+	throw_btn.position = Vector2(166, 194)
 	throw_btn.pressed.connect(func() -> void: if _player: _player.throw_current())
 	br.add_child(throw_btn)
 	_throw_lbl = Label.new()
-	_throw_lbl.position = Vector2(164, 174)
+	_throw_lbl.position = Vector2(160, 174)
+	_throw_lbl.custom_minimum_size = Vector2(66, 16)
+	_throw_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_throw_lbl.add_theme_font_size_override("font_size", 10)
 	_throw_lbl.add_theme_color_override("font_color", Color(1.0, 0.88, 0.65))
+	_throw_lbl.add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.9))
+	_throw_lbl.add_theme_constant_override("shadow_offset_x", 1)
+	_throw_lbl.add_theme_constant_override("shadow_offset_y", 1)
 	br.add_child(_throw_lbl)
 
 	var th_cycle := _make_round_btn("<>", Vector2(38, 30), Color(0.12, 0.14, 0.2, 0.66))
-	th_cycle.position = Vector2(226, 202)
+	th_cycle.position = Vector2(226, 206)
 	th_cycle.pressed.connect(func() -> void: GameState.cycle_throwable())
 	br.add_child(th_cycle)
 
 	_ads_btn = _make_round_btn("ADS", Vector2(58, 58), Color(0.1, 0.2, 0.3, 0.62), Color(0.45, 0.88, 1.0, 0.68))
-	_ads_btn.position = Vector2(204, 24)
+	_ads_btn.position = Vector2(204, 16)
 	_ads_btn.toggle_mode = true
 	_ads_btn.toggled.connect(func(on: bool) -> void:
 		if _player:
@@ -938,7 +1173,7 @@ func _build_ui() -> void:
 	br.add_child(_ads_btn)
 
 	_flash_btn = _make_round_btn("LITE", Vector2(52, 52), Color(0.16, 0.16, 0.2, 0.62))
-	_flash_btn.position = Vector2(142, 24)
+	_flash_btn.position = Vector2(142, 16)
 	_flash_btn.pressed.connect(func() -> void: if _player: _player.toggle_flashlight())
 	br.add_child(_flash_btn)
 
@@ -974,19 +1209,18 @@ func _build_ui() -> void:
 	)
 	br.add_child(crch_btn)
 
-	# Context Interact Button (Drive Pickup / Workbench)
 	_interact_btn = _make_round_btn("USE", Vector2(170, 42), Color(0.12, 0.62, 0.48, 0.84), Color(0.55, 1.0, 0.84, 0.9))
 	_interact_btn.visible = false
 	_interact_btn.pressed.connect(func() -> void: if _player: _player.trigger_interact())
 	_set_anchored(_interact_btn, 0.5, 1.0, -85.0, -(_safe_pad.w + 132.0), 170, 42)
-	root.add_child(_interact_btn)
+	_gameplay_root.add_child(_interact_btn)
 
 	# --- VEHICLE HUD ---
 	_vehicle_group = Control.new()
 	_vehicle_group.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_vehicle_group.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_vehicle_group.visible = false
-	root.add_child(_vehicle_group)
+	_gameplay_root.add_child(_vehicle_group)
 
 	var left_v := HBoxContainer.new()
 	left_v.add_theme_constant_override("separation", 18)
@@ -1041,7 +1275,7 @@ func _build_ui() -> void:
 				_active_vehicle.call("toggle_headlights")
 			else:
 				_active_vehicle.headlights_on = not _active_vehicle.headlights_on
-			AudioSynth.play("pickup", -12.0)
+			_play_ui_sfx("ui_click")
 	)
 	v_top.add_child(_veh_light_btn)
 
@@ -1063,10 +1297,136 @@ func _build_ui() -> void:
 	exit_btn.pressed.connect(func() -> void: if _player: _player.exit_vehicle())
 	v_top.add_child(exit_btn)
 
-	# --- MODALS ---
+	# --- LIVE 3D TITLE SCREEN OVERLAY ---
+	_build_title_overlay(root)
+
+	# --- MODALS (above both gameplay and title) ---
 	_build_bag_modal(root)
 	_build_menu_modal(root)
 	_build_victory_modal(root)
+
+
+func _build_title_overlay(root: Control) -> void:
+	_title_overlay = Control.new()
+	_title_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_title_overlay.mouse_filter = Control.MOUSE_FILTER_STOP
+	root.add_child(_title_overlay)
+
+	# Smooth feathered left-edge gradient scrim so wordmark pops with zero hard seam!
+	var grad_l := Gradient.new()
+	grad_l.colors = PackedColorArray([
+		Color(0.02, 0.04, 0.08, 0.72),
+		Color(0.02, 0.04, 0.08, 0.56),
+		Color(0.02, 0.04, 0.08, 0.22),
+		Color(0.02, 0.04, 0.08, 0.0)
+	])
+	grad_l.offsets = PackedFloat32Array([0.0, 0.36, 0.7, 1.0])
+	var gtex_l := GradientTexture2D.new()
+	gtex_l.gradient = grad_l
+	gtex_l.width = 256
+	gtex_l.height = 4
+	gtex_l.fill = GradientTexture2D.FILL_LINEAR
+	gtex_l.fill_from = Vector2(0.0, 0.5)
+	gtex_l.fill_to = Vector2(1.0, 0.5)
+	var scrim_l := TextureRect.new()
+	scrim_l.texture = gtex_l
+	scrim_l.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	scrim_l.stretch_mode = TextureRect.STRETCH_SCALE
+	scrim_l.anchor_left = 0.0
+	scrim_l.anchor_right = 0.55
+	scrim_l.anchor_top = 0.0
+	scrim_l.anchor_bottom = 1.0
+	scrim_l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_title_overlay.add_child(scrim_l)
+
+	# Smooth bottom fade behind version strip
+	var grad_b := Gradient.new()
+	grad_b.colors = PackedColorArray([
+		Color(0.02, 0.03, 0.06, 0.0),
+		Color(0.02, 0.03, 0.06, 0.62)
+	])
+	grad_b.offsets = PackedFloat32Array([0.0, 1.0])
+	var gtex_b := GradientTexture2D.new()
+	gtex_b.gradient = grad_b
+	gtex_b.width = 4
+	gtex_b.height = 64
+	gtex_b.fill = GradientTexture2D.FILL_LINEAR
+	gtex_b.fill_from = Vector2(0.5, 0.0)
+	gtex_b.fill_to = Vector2(0.5, 1.0)
+	var scrim_b := TextureRect.new()
+	scrim_b.texture = gtex_b
+	scrim_b.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	scrim_b.stretch_mode = TextureRect.STRETCH_SCALE
+	scrim_b.anchor_left = 0.0
+	scrim_b.anchor_right = 1.0
+	scrim_b.anchor_top = 0.80
+	scrim_b.anchor_bottom = 1.0
+	scrim_b.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_title_overlay.add_child(scrim_b)
+
+	# Hero Wordmark & CTA Stack on Left (keeps center 3D Gas Station / survivor clear!)
+	var hero := VBoxContainer.new()
+	hero.add_theme_constant_override("separation", 12)
+	_set_anchored(hero, 0.0, 0.5, _safe_pad.x + 36.0, -172.0, 380, 344)
+	_title_overlay.add_child(hero)
+
+	var eyebrow := Label.new()
+	eyebrow.text = "OPEN-WORLD ZOMBIE SURVIVAL"
+	eyebrow.add_theme_font_size_override("font_size", 12)
+	eyebrow.add_theme_color_override("font_color", Color(0.45, 0.9, 1.0))
+	hero.add_child(eyebrow)
+
+	var logo := Label.new()
+	logo.text = "DEAD GRID"
+	logo.add_theme_font_size_override("font_size", 56)
+	logo.add_theme_color_override("font_color", Color(1.0, 0.88, 0.48))
+	logo.add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.92))
+	logo.add_theme_constant_override("shadow_offset_x", 3)
+	logo.add_theme_constant_override("shadow_offset_y", 4)
+	hero.add_child(logo)
+
+	var tagline := Label.new()
+	tagline.text = "Scavenge 6 landmarks. Survive the night. Light the Extraction Beacon."
+	tagline.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	tagline.add_theme_font_size_override("font_size", 13)
+	tagline.add_theme_color_override("font_color", Color(0.86, 0.92, 0.98))
+	hero.add_child(tagline)
+
+	var spacer := Control.new()
+	spacer.custom_minimum_size = Vector2(0, 10)
+	hero.add_child(spacer)
+
+	_title_continue_btn = _make_round_btn("PLAY", Vector2(260, 48), Color(0.86, 0.24, 0.18, 0.92), Color(1.0, 0.78, 0.56, 0.95))
+	_title_continue_btn.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	_title_continue_btn.add_theme_font_size_override("font_size", 17)
+	_title_continue_btn.pressed.connect(start_game)
+	hero.add_child(_title_continue_btn)
+
+	_title_new_btn = _make_round_btn("NEW GAME", Vector2(220, 38), Color(0.08, 0.14, 0.22, 0.82), Color(0.58, 0.78, 0.96, 0.72))
+	_title_new_btn.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	_title_new_btn.pressed.connect(func() -> void:
+		_play_ui_sfx("ui_click")
+		GameState.reset_new_game()
+		get_tree().reload_current_scene()
+	)
+	hero.add_child(_title_new_btn)
+
+	var set_btn := _make_round_btn("SETTINGS", Vector2(220, 38), Color(0.08, 0.12, 0.18, 0.76), Color(0.58, 0.74, 0.9, 0.58))
+	set_btn.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	set_btn.pressed.connect(func() -> void:
+		_play_ui_sfx("ui_click")
+		_refresh_menu_state()
+		_menu_panel.visible = true
+	)
+	hero.add_child(set_btn)
+
+	var foot := Label.new()
+	foot.text = "v0.3.0  •  6 WEAPONS  •  5 INFECTED ARCHETYPES  •  6 LANDMARK ARENAS  •  FULL VOICE RADIO"
+	foot.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	foot.add_theme_font_size_override("font_size", 11)
+	foot.add_theme_color_override("font_color", Color(0.72, 0.82, 0.92, 0.85))
+	_set_anchored(foot, 0.5, 1.0, -340.0, -34.0, 680, 22)
+	_title_overlay.add_child(foot)
 
 
 func _build_bag_modal(root: Control) -> void:
@@ -1080,7 +1440,6 @@ func _build_bag_modal(root: Control) -> void:
 	vb.add_theme_constant_override("separation", 10)
 	_bag_panel.add_child(vb)
 
-	# Header
 	var hdr := HBoxContainer.new()
 	hdr.add_theme_constant_override("separation", 12)
 	vb.add_child(hdr)
@@ -1096,13 +1455,11 @@ func _build_bag_modal(root: Control) -> void:
 	_bag_scrap_lbl.add_theme_color_override("font_color", Color(1.0, 0.84, 0.28))
 	hdr.add_child(_bag_scrap_lbl)
 
-	# Main 2-column body
 	var body := HBoxContainer.new()
 	body.add_theme_constant_override("separation", 16)
 	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	vb.add_child(body)
 
-	# LEFT COLUMN: Weapon quick-select + stat comparison + ammo/throwables
 	var left_col := VBoxContainer.new()
 	left_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	left_col.add_theme_constant_override("separation", 8)
@@ -1127,7 +1484,10 @@ func _build_bag_modal(root: Control) -> void:
 		wb.focus_mode = Control.FOCUS_NONE
 		wb.add_theme_font_size_override("font_size", 12)
 		var wid_cap: String = wid
-		wb.pressed.connect(func() -> void: GameState.select_weapon(wid_cap))
+		wb.pressed.connect(func() -> void:
+			_play_ui_sfx("ui_click")
+			GameState.select_weapon(wid_cap)
+		)
 		wgrid.add_child(wb)
 		_bag_weapon_btns[wid] = wb
 
@@ -1184,7 +1544,6 @@ func _build_bag_modal(root: Control) -> void:
 	_bag_ammo_lbl.add_theme_color_override("font_color", Color(0.78, 0.88, 0.96))
 	left_col.add_child(_bag_ammo_lbl)
 
-	# RIGHT COLUMN: Supplies & Attachments
 	var right_col := VBoxContainer.new()
 	right_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	right_col.add_theme_constant_override("separation", 8)
@@ -1256,7 +1615,10 @@ func _build_bag_modal(root: Control) -> void:
 		b.add_theme_font_size_override("font_size", 11)
 		b.set_meta("desc", str(att_desc.get(att, "")))
 		var att_cap: String = att
-		b.pressed.connect(func() -> void: GameState.buy_attachment(att_cap))
+		b.pressed.connect(func() -> void:
+			if GameState.buy_attachment(att_cap):
+				_play_ui_sfx("ui_upgrade")
+		)
 		att_grid.add_child(b)
 		_bag_att_btns[att] = b
 
@@ -1277,41 +1639,52 @@ func _build_bag_modal(root: Control) -> void:
 
 func _build_menu_modal(root: Control) -> void:
 	_menu_panel = PanelContainer.new()
-	_menu_panel.add_theme_stylebox_override("panel", _make_modal_style(Color(0.55, 0.72, 0.95, 0.72)))
+	_menu_panel.add_theme_stylebox_override("panel", _make_modal_style(Color(0.55, 0.72, 0.95, 0.78)))
 	_menu_panel.visible = false
-	_set_anchored(_menu_panel, 0.5, 0.5, -225.0, -195.0, 450, 390)
+	_set_anchored(_menu_panel, 0.5, 0.5, -310.0, -222.0, 620, 444)
 	root.add_child(_menu_panel)
 
 	var vb := VBoxContainer.new()
-	vb.add_theme_constant_override("separation", 9)
+	vb.add_theme_constant_override("separation", 10)
 	_menu_panel.add_child(vb)
 
 	var title := Label.new()
-	title.text = "DEAD GRID — SETTINGS"
+	title.text = "DEAD GRID — PAUSE & SETTINGS"
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title.add_theme_font_size_override("font_size", 19)
+	title.add_theme_font_size_override("font_size", 18)
 	title.add_theme_color_override("font_color", Color(1.0, 0.88, 0.52))
 	vb.add_child(title)
 
+	var cols := HBoxContainer.new()
+	cols.add_theme_constant_override("separation", 18)
+	cols.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	vb.add_child(cols)
+
+	# LEFT: Graphics & Audio Mixer
+	var lc := VBoxContainer.new()
+	lc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	lc.add_theme_constant_override("separation", 7)
+	cols.add_child(lc)
+
 	var gfx_lbl := Label.new()
-	gfx_lbl.text = "GRAPHICS QUALITY"
-	gfx_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	gfx_lbl.text = "GRAPHICS PRESET"
 	gfx_lbl.add_theme_font_size_override("font_size", 11)
-	gfx_lbl.add_theme_color_override("font_color", Color(0.68, 0.84, 0.98))
-	vb.add_child(gfx_lbl)
+	gfx_lbl.add_theme_color_override("font_color", Color(0.55, 0.88, 1.0))
+	lc.add_child(gfx_lbl)
 
 	var gbox := HBoxContainer.new()
-	gbox.alignment = BoxContainer.ALIGNMENT_CENTER
-	gbox.add_theme_constant_override("separation", 8)
-	vb.add_child(gbox)
+	gbox.add_theme_constant_override("separation", 6)
+	lc.add_child(gbox)
 	_gfx_btns.clear()
 	for p in ["low", "medium", "high"]:
 		var pb := Button.new()
 		pb.text = p.to_upper()
-		pb.custom_minimum_size = Vector2(106, 32)
+		pb.custom_minimum_size = Vector2(88, 30)
 		pb.focus_mode = Control.FOCUS_NONE
+		pb.add_theme_font_size_override("font_size", 11)
 		var p_cap: String = p
 		pb.pressed.connect(func() -> void:
+			_play_ui_sfx("ui_click")
 			GameState.set_graphics_preset(p_cap)
 			GameState.push_notification("GRAPHICS: %s" % p_cap.to_upper(), Color(0.5, 0.95, 1.0))
 			_refresh_menu_state()
@@ -1321,7 +1694,7 @@ func _build_menu_modal(root: Control) -> void:
 
 	_audio_btn = Button.new()
 	_audio_btn.text = "AUDIO: ON"
-	_audio_btn.custom_minimum_size = Vector2(0, 34)
+	_audio_btn.custom_minimum_size = Vector2(0, 30)
 	_audio_btn.focus_mode = Control.FOCUS_NONE
 	_audio_btn.pressed.connect(func() -> void:
 		GameState.audio_enabled = not GameState.audio_enabled
@@ -1332,58 +1705,172 @@ func _build_menu_modal(root: Control) -> void:
 		GameState.save_game()
 		_refresh_menu_state()
 	)
-	vb.add_child(_audio_btn)
+	lc.add_child(_audio_btn)
+
+	var mix_lbl := Label.new()
+	mix_lbl.text = "AUDIO MIXER"
+	mix_lbl.add_theme_font_size_override("font_size", 11)
+	mix_lbl.add_theme_color_override("font_color", Color(0.55, 0.88, 1.0))
+	lc.add_child(mix_lbl)
+
+	_vol_sliders.clear()
+	_vol_val_lbls.clear()
+	for spec in [
+		["master", "MASTER", "master_vol", 0.85],
+		["sfx", "SFX", "sfx_vol", 0.9],
+		["music", "MUSIC", "music_vol", 0.55],
+		["voice", "VOICE", "voice_vol", 1.0]
+	]:
+		var key: String = spec[0]
+		var prop: String = spec[2]
+		var init_v: float = float(GameState.get(prop)) if prop in GameState else float(spec[3])
+		var vr := HBoxContainer.new()
+		vr.add_theme_constant_override("separation", 6)
+		var vname := Label.new()
+		vname.text = str(spec[1])
+		vname.custom_minimum_size = Vector2(54, 0)
+		vname.add_theme_font_size_override("font_size", 10)
+		vr.add_child(vname)
+		var sl := HSlider.new()
+		sl.min_value = 0.0
+		sl.max_value = 1.0
+		sl.step = 0.05
+		sl.value = init_v
+		sl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var key_cap: String = key
+		sl.value_changed.connect(func(v: float) -> void: _apply_volume(key_cap, v))
+		sl.drag_ended.connect(func(_changed: bool) -> void: GameState.save_game())
+		vr.add_child(sl)
+		var vl := Label.new()
+		vl.text = "%d%%" % int(round(init_v * 100.0))
+		vl.custom_minimum_size = Vector2(36, 0)
+		vl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		vl.add_theme_font_size_override("font_size", 10)
+		vr.add_child(vl)
+		lc.add_child(vr)
+		_vol_sliders[key] = sl
+		_vol_val_lbls[key] = vl
+
+	# RIGHT: Controls & Session
+	var rc := VBoxContainer.new()
+	rc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	rc.add_theme_constant_override("separation", 7)
+	cols.add_child(rc)
+
+	var ctl_lbl := Label.new()
+	ctl_lbl.text = "CONTROLS & HUD"
+	ctl_lbl.add_theme_font_size_override("font_size", 11)
+	ctl_lbl.add_theme_color_override("font_color", Color(0.55, 0.88, 1.0))
+	rc.add_child(ctl_lbl)
+
+	_aim_assist_btn = Button.new()
+	_aim_assist_btn.custom_minimum_size = Vector2(0, 30)
+	_aim_assist_btn.focus_mode = Control.FOCUS_NONE
+	_aim_assist_btn.pressed.connect(func() -> void:
+		var next_v: bool = not (bool(GameState.get("aim_assist_enabled")) if "aim_assist_enabled" in GameState else _local_aim_assist)
+		_local_aim_assist = next_v
+		if "aim_assist_enabled" in GameState:
+			GameState.set("aim_assist_enabled", next_v)
+		if GameState.has_signal("settings_changed"):
+			GameState.emit_signal("settings_changed")
+		GameState.save_game()
+		_refresh_menu_state()
+	)
+	rc.add_child(_aim_assist_btn)
+
+	_fps_toggle_btn = Button.new()
+	_fps_toggle_btn.custom_minimum_size = Vector2(0, 30)
+	_fps_toggle_btn.focus_mode = Control.FOCUS_NONE
+	_fps_toggle_btn.pressed.connect(func() -> void:
+		var next_v: bool = not (bool(GameState.get("show_fps")) if "show_fps" in GameState else _local_show_fps)
+		_local_show_fps = next_v
+		if "show_fps" in GameState:
+			GameState.set("show_fps", next_v)
+		if GameState.has_signal("settings_changed"):
+			GameState.emit_signal("settings_changed")
+		GameState.save_game()
+		_refresh_menu_state()
+	)
+	rc.add_child(_fps_toggle_btn)
 
 	_sens_lbl = Label.new()
 	_sens_lbl.text = "LOOK SENSITIVITY: %.4f" % GameState.look_sensitivity
-	_sens_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_sens_lbl.add_theme_font_size_override("font_size", 11)
-	vb.add_child(_sens_lbl)
+	_sens_lbl.add_theme_font_size_override("font_size", 10)
+	rc.add_child(_sens_lbl)
 
-	var sl := HSlider.new()
-	sl.min_value = 0.002
-	sl.max_value = 0.01
-	sl.step = 0.0005
-	sl.value = GameState.look_sensitivity
-	sl.value_changed.connect(func(v: float) -> void:
+	var sens_sl := HSlider.new()
+	sens_sl.min_value = 0.002
+	sens_sl.max_value = 0.01
+	sens_sl.step = 0.0005
+	sens_sl.value = GameState.look_sensitivity
+	sens_sl.value_changed.connect(func(v: float) -> void:
 		GameState.look_sensitivity = v
 		_sens_lbl.text = "LOOK SENSITIVITY: %.4f" % v
 	)
-	vb.add_child(sl)
+	sens_sl.drag_ended.connect(func(_c: bool) -> void: GameState.save_game())
+	rc.add_child(sens_sl)
 
-	var hint := Label.new()
-	hint.text = "Desktop: WASD Move | Q Weapon | R Reload | V Bat | G Throw | F Light | C Cam | E Use"
-	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	hint.add_theme_font_size_override("font_size", 10)
-	hint.add_theme_color_override("font_color", Color(0.65, 0.74, 0.86))
-	vb.add_child(hint)
+	var cam_quick := Button.new()
+	cam_quick.text = "CYCLE CAMERA (3RD / 1ST / ISO)"
+	cam_quick.custom_minimum_size = Vector2(0, 30)
+	cam_quick.focus_mode = Control.FOCUS_NONE
+	cam_quick.add_theme_font_size_override("font_size", 11)
+	cam_quick.pressed.connect(func() -> void:
+		if _player:
+			_player.cycle_camera_mode()
+	)
+	rc.add_child(cam_quick)
 
 	var save_btn := Button.new()
 	save_btn.text = "SAVE GAME"
-	save_btn.custom_minimum_size = Vector2(0, 32)
+	save_btn.custom_minimum_size = Vector2(0, 30)
 	save_btn.focus_mode = Control.FOCUS_NONE
 	save_btn.pressed.connect(func() -> void:
 		GameState.save_game()
 		GameState.push_notification("GAME SAVED", Color(0.4, 1.0, 0.55))
+		_play_ui_sfx("ui_click")
 	)
-	vb.add_child(save_btn)
+	rc.add_child(save_btn)
 
-	var reset_btn := Button.new()
-	reset_btn.text = "NEW GAME (RESET SAVE)"
-	reset_btn.custom_minimum_size = Vector2(0, 32)
-	reset_btn.focus_mode = Control.FOCUS_NONE
-	reset_btn.pressed.connect(func() -> void:
-		GameState.reset_new_game()
-		get_tree().reload_current_scene()
+	var title_btn := Button.new()
+	title_btn.text = "RETURN TO TITLE"
+	title_btn.custom_minimum_size = Vector2(0, 30)
+	title_btn.focus_mode = Control.FOCUS_NONE
+	title_btn.pressed.connect(func() -> void:
+		GameState.save_game()
+		show_title_screen()
 	)
-	vb.add_child(reset_btn)
+	rc.add_child(title_btn)
+
+	_reset_confirm_btn = Button.new()
+	_reset_confirm_btn.text = "NEW GAME (RESET SAVE)"
+	_reset_confirm_btn.custom_minimum_size = Vector2(0, 30)
+	_reset_confirm_btn.focus_mode = Control.FOCUS_NONE
+	_reset_confirm_btn.pressed.connect(func() -> void:
+		if _reset_confirm_timer <= 0.0:
+			_reset_confirm_timer = 3.5
+			_reset_confirm_btn.text = "TAP AGAIN TO WIPE SAVE!"
+			_reset_confirm_btn.modulate = Color(1.0, 0.42, 0.36)
+		else:
+			_reset_confirm_timer = 0.0
+			get_tree().paused = false
+			GameState.reset_new_game()
+			get_tree().reload_current_scene()
+	)
+	rc.add_child(_reset_confirm_btn)
+
+	var hint := Label.new()
+	hint.text = "Desktop: WASD Move • Q Weapon • R Reload • V Bat • G Throw • F Light • C Cam • E Use"
+	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	hint.add_theme_font_size_override("font_size", 10)
+	hint.add_theme_color_override("font_color", Color(0.65, 0.74, 0.86))
+	vb.add_child(hint)
 
 	var close := Button.new()
 	close.text = "RESUME"
 	close.custom_minimum_size = Vector2(0, 36)
 	close.focus_mode = Control.FOCUS_NONE
-	close.pressed.connect(func() -> void: _menu_panel.visible = false)
+	close.pressed.connect(close_pause_menu)
 	vb.add_child(close)
 
 
@@ -1391,11 +1878,11 @@ func _build_victory_modal(root: Control) -> void:
 	_victory_panel = PanelContainer.new()
 	_victory_panel.add_theme_stylebox_override("panel", _make_modal_style(Color(0.35, 1.0, 0.58, 0.88)))
 	_victory_panel.visible = false
-	_set_anchored(_victory_panel, 0.5, 0.5, -230.0, -145.0, 460, 290)
+	_set_anchored(_victory_panel, 0.5, 0.5, -245.0, -170.0, 490, 340)
 	root.add_child(_victory_panel)
 
 	var vb := VBoxContainer.new()
-	vb.add_theme_constant_override("separation", 12)
+	vb.add_theme_constant_override("separation", 10)
 	_victory_panel.add_child(vb)
 
 	var t := Label.new()
@@ -1406,13 +1893,15 @@ func _build_victory_modal(root: Control) -> void:
 	vb.add_child(t)
 
 	var sub := Label.new()
-	sub.text = "You survived Dead Grid and reached the Helipad."
+	sub.text = "You fought across Dead Grid and reached the Helipad."
 	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	sub.add_theme_color_override("font_color", Color(0.86, 0.94, 0.98))
 	vb.add_child(sub)
 
 	_victory_stats_lbl = Label.new()
 	_victory_stats_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_victory_stats_lbl.add_theme_color_override("font_color", Color(0.95, 0.88, 0.58))
+	_victory_stats_lbl.add_theme_font_size_override("font_size", 14)
+	_victory_stats_lbl.add_theme_color_override("font_color", Color(1.0, 0.88, 0.52))
 	vb.add_child(_victory_stats_lbl)
 
 	var cont := Button.new()
@@ -1422,35 +1911,68 @@ func _build_victory_modal(root: Control) -> void:
 	cont.pressed.connect(func() -> void: _victory_panel.visible = false)
 	vb.add_child(cont)
 
+	var title_b := Button.new()
+	title_b.text = "RETURN TO TITLE"
+	title_b.custom_minimum_size = Vector2(0, 34)
+	title_b.focus_mode = Control.FOCUS_NONE
+	title_b.pressed.connect(show_title_screen)
+	vb.add_child(title_b)
+
 	var restart := Button.new()
 	restart.text = "NEW GAME"
-	restart.custom_minimum_size = Vector2(0, 36)
+	restart.custom_minimum_size = Vector2(0, 34)
 	restart.focus_mode = Control.FOCUS_NONE
 	restart.pressed.connect(func() -> void:
+		get_tree().paused = false
 		GameState.reset_new_game()
 		get_tree().reload_current_scene()
 	)
 	vb.add_child(restart)
 
 
+func open_pause_menu() -> void:
+	_refresh_menu_state()
+	_menu_panel.visible = true
+	if _onboard_panel:
+		_onboard_panel.visible = false
+	if not _in_title:
+		get_tree().paused = true
+	_play_ui_sfx("ui_click")
+
+
+func close_pause_menu() -> void:
+	_menu_panel.visible = false
+	_reset_confirm_timer = 0.0
+	if _reset_confirm_btn:
+		_reset_confirm_btn.text = "NEW GAME (RESET SAVE)"
+		_reset_confirm_btn.modulate = Color.WHITE
+	if get_tree().paused:
+		get_tree().paused = false
+	GameState.save_game()
+	_play_ui_sfx("ui_click")
+
+
 func open_workbench() -> void:
 	_refresh_inventory()
 	_bag_panel.visible = not _bag_panel.visible
+	if _bag_panel.visible and _onboard_panel:
+		_onboard_panel.visible = false
+	_play_ui_sfx("ui_click")
 
 
 func show_death_banner() -> void:
-	_death_banner.visible = true
-	_death_timer = 4.2
+	if _death_stats_lbl:
+		_death_stats_lbl.text = "DAY %02d  •  KILLS: %d  •  RECOVER YOUR DROPPED BACKPACK!" % [GameState.day, GameState.kills]
+	_death_panel.visible = true
+	_death_timer = 4.6
 
 
 func _refresh_stats() -> void:
-	# Fallback damage flash if HP dropped without damage_taken signal
-	if GameState.hp < _prev_hp - 0.5:
+	if GameState.hp < _prev_hp - 0.5 and not _in_title:
 		var drop: float = _prev_hp - GameState.hp
 		_vignette.trigger_damage(clampf(drop / 26.0, 0.3, 0.9))
 	_prev_hp = GameState.hp
 
-	# Fallback kill feed push if kills increased without kill_feed_event signal
 	if GameState.kills < _prev_kills:
 		_prev_kills = GameState.kills
 	elif GameState.kills > _prev_kills and not GameState.has_signal("kill_feed_event"):
@@ -1475,14 +1997,46 @@ func _refresh_clock() -> void:
 	_clock_lbl.add_theme_color_override("font_color", Color(0.65, 0.82, 1.0) if GameState.is_night() else Color(1.0, 0.9, 0.58))
 
 
+func _cardinal_from_delta(dx: float, dz: float) -> String:
+	var ang: float = atan2(dx, -dz) # 0 = North (-Z), +PI/2 = East (+X)
+	var idx: int = int(round(ang / (PI * 0.25))) % 8
+	if idx < 0:
+		idx += 8
+	var dirs: Array[String] = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"]
+	return dirs[idx]
+
+
 func _refresh_quest() -> void:
 	if _mission_mgr == null or _player == null:
 		return
 	var q: Dictionary = _mission_mgr.get_current_quest()
+	var qid: String = str(q.get("id", "done"))
 	var dist_str: String = ""
-	if q.has("target") and str(q.get("id", "done")) != "done":
+	if _mission_mgr.has_method("is_holdout_active") and bool(_mission_mgr.call("is_holdout_active")):
+		var rem: float = float(_mission_mgr.call("get_holdout_remaining")) if _mission_mgr.has_method("get_holdout_remaining") else 0.0
+		_compass_lbl.text = "EXTRACTION HOLDOUT  •  %ds LEFT" % maxi(0, int(ceil(rem)))
+		_compass_lbl.add_theme_color_override("font_color", Color(1.0, 0.36, 0.28))
+		_compass_panel.visible = true
+		_quest_lbl.text = "OBJ: DEFEND HELIPAD (%ds)" % maxi(0, int(ceil(rem)))
+		return
+	_compass_lbl.add_theme_color_override("font_color", Color(1.0, 0.9, 0.45))
+	if q.has("target") and qid != "done":
 		var target: Vector3 = q["target"]
-		dist_str = " (%dm)" % int(_player.global_position.distance_to(target))
+		var dist_m: int = int(_player.global_position.distance_to(target))
+		var lm_name: String = str(q.get("landmark", "OBJECTIVE")).to_upper()
+		var card: String = _cardinal_from_delta(target.x - _player.global_position.x, target.z - _player.global_position.z)
+		if _mission_mgr.has_method("get_objective_compass_info"):
+			var cinfo: Dictionary = _mission_mgr.call("get_objective_compass_info", _player.global_position)
+			if not cinfo.is_empty():
+				lm_name = str(cinfo.get("landmark", lm_name)).to_upper()
+				card = str(cinfo.get("direction", card))
+				dist_m = int(cinfo.get("distance_m", dist_m))
+		dist_str = " (%dm)" % dist_m
+		_compass_lbl.text = "▲ %s  •  %s  •  %dm" % [card, lm_name, dist_m]
+		_compass_panel.visible = true
+	else:
+		_compass_lbl.text = "GRID SECURED  •  FREE ROAM"
+		_compass_panel.visible = true
 	_quest_lbl.text = "OBJ: %s%s" % [str(q.get("objective", "")), dist_str]
 
 
@@ -1506,7 +2060,6 @@ func _refresh_inventory() -> void:
 	else:
 		_ammo_lbl.add_theme_color_override("font_color", Color(0.92, 0.96, 1.0))
 
-	# Bottom quick-slot indicator chips
 	if _weapon_slots_box:
 		for ch in _weapon_slots_box.get_children():
 			ch.queue_free()
@@ -1521,7 +2074,6 @@ func _refresh_inventory() -> void:
 
 	_throw_lbl.text = "%s x%d" % [GameState.current_throwable.substr(0, 3).to_upper(), int(GameState.throwables.get(GameState.current_throwable, 0))]
 
-	# Refresh Workbench modal widgets
 	if _bag_scrap_lbl:
 		_bag_scrap_lbl.text = "SCRAP: %d" % GameState.scrap_parts
 	for w_id in _bag_weapon_btns.keys():
@@ -1625,6 +2177,22 @@ func _refresh_menu_state() -> void:
 	if _audio_btn:
 		_audio_btn.text = "AUDIO: ON" if GameState.audio_enabled else "AUDIO: OFF"
 		_audio_btn.modulate = Color(0.55, 1.0, 0.68, 1.0) if GameState.audio_enabled else Color(1.0, 0.55, 0.5, 0.95)
+	if _aim_assist_btn:
+		var aa: bool = bool(GameState.get("aim_assist_enabled")) if "aim_assist_enabled" in GameState else _local_aim_assist
+		_aim_assist_btn.text = "AIM ASSIST: ON" if aa else "AIM ASSIST: OFF"
+		_aim_assist_btn.modulate = Color(0.45, 0.98, 0.85, 1.0) if aa else Color(0.82, 0.84, 0.88, 0.85)
+	if _fps_toggle_btn:
+		var fp: bool = bool(GameState.get("show_fps")) if "show_fps" in GameState else _local_show_fps
+		_fps_toggle_btn.text = "FPS COUNTER: ON" if fp else "FPS COUNTER: OFF"
+		_fps_toggle_btn.modulate = Color(0.55, 1.0, 0.68, 1.0) if fp else Color(0.82, 0.84, 0.88, 0.85)
+	for pair in [["master", "master_vol"], ["sfx", "sfx_vol"], ["music", "music_vol"], ["voice", "voice_vol"]]:
+		var k: String = pair[0]
+		var prop: String = pair[1]
+		if prop in GameState and _vol_sliders.has(k):
+			var v: float = clampf(float(GameState.get(prop)), 0.0, 1.0)
+			(_vol_sliders[k] as HSlider).set_value_no_signal(v)
+			if _vol_val_lbls.has(k):
+				(_vol_val_lbls[k] as Label).text = "%d%%" % int(round(v * 100.0))
 	if _sens_lbl:
 		_sens_lbl.text = "LOOK SENSITIVITY: %.4f" % GameState.look_sensitivity
 
@@ -1659,6 +2227,8 @@ func _on_hit_confirmed(is_headshot: bool, is_kill: bool) -> void:
 
 
 func _on_damage_taken(amount: float, source_pos: Vector3) -> void:
+	if _in_title:
+		return
 	var rel_ang: float = NAN
 	if _player != null and source_pos != Vector3.ZERO:
 		var dx: float = source_pos.x - _player.global_position.x
@@ -1679,7 +2249,14 @@ func _on_kill_feed_event(label: String, is_headshot: bool, is_special: bool) -> 
 
 func _on_game_won() -> void:
 	if _victory_stats_lbl:
-		_victory_stats_lbl.text = "DAYS: %d   |   KILLS: %d   |   HEADSHOTS: %d" % [GameState.day, GameState.kills, GameState.headshots]
+		var up_count: int = 0
+		for k in GameState.attachments.keys():
+			if bool(GameState.attachments[k]):
+				up_count += 1
+		var q_done: int = mini(6, GameState.quest_items_collected.size())
+		_victory_stats_lbl.text = "DAYS SURVIVED: %d   •   KILLS: %d   •   HEADSHOTS: %d\nUPGRADES: %d / 4   •   LANDMARKS CLEARED: %d / 6" % [
+			GameState.day, GameState.kills, GameState.headshots, up_count, q_done
+		]
 	_victory_panel.visible = true
 
 

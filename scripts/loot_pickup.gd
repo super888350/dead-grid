@@ -45,25 +45,25 @@ func _ready() -> void:
 	if loot_type in ["quest_item", "dropped_bag", "supply_crate"]:
 		_omni_light = OmniLight3D.new()
 		_omni_light.light_color = col
-		_base_light_energy = 4.2 if loot_type == "quest_item" else 3.4
+		_base_light_energy = 2.0 if loot_type == "quest_item" else 2.8
 		_omni_light.light_energy = _base_light_energy
-		_omni_light.omni_range = 14.0 if loot_type == "quest_item" else 11.0
+		_omni_light.omni_range = 10.0
 		_omni_light.position = Vector3(0.0, 1.5, 0.0)
 		add_child(_omni_light)
 
 	# Tall beacon beam on dropped death bag so players locate their gear easily
 	if loot_type == "dropped_bag":
-		_beacon_mesh = _create_beacon_beam(Color(1.0, 0.28, 0.85, 0.28), 32.0, 0.28)
+		_beacon_mesh = _create_beacon_beam(Color(1.0, 0.28, 0.85, 0.20), 28.0, 0.24)
 		add_child(_beacon_mesh)
 
 	body_entered.connect(_on_body_entered)
 
 
 func _build_silhouette(col: Color) -> void:
-	var white_mat: ShaderMaterial = MeshFactory.make_cel_material(Color(0.92, 0.94, 0.96), 0.55, Color.BLACK, 0.0, 0.02)
+	var white_mat: ShaderMaterial = MeshFactory.make_cel_material(Color(0.86, 0.88, 0.90), 0.58, Color.BLACK, 0.0, 0.02)
 	var dark_mat: ShaderMaterial = MeshFactory.make_cel_material(Color(0.16, 0.18, 0.22), 0.65, Color.BLACK, 0.0, 0.02)
 	var metal_mat: ShaderMaterial = MeshFactory.make_cel_material(Color(0.62, 0.68, 0.74), 0.35, Color.BLACK, 0.0, 0.018)
-	var glow_mat: ShaderMaterial = MeshFactory.make_cel_material(col, 0.25, col, 1.45 if _is_high_value() else 0.7, 0.022)
+	var glow_mat: ShaderMaterial = MeshFactory.make_cel_material(col, 0.32, col, 0.78 if loot_type == "quest_item" else (0.95 if _is_high_value() else 0.58), 0.013)
 
 	match loot_type:
 		"medkit":
@@ -74,7 +74,7 @@ func _build_silhouette(col: Color) -> void:
 			MeshFactory.add_box(_visual, Vector3(0.05, 0.09, 0.08), Vector3(-0.1, 0.24, 0.0), dark_mat)
 			MeshFactory.add_box(_visual, Vector3(0.05, 0.09, 0.08), Vector3(0.1, 0.24, 0.0), dark_mat)
 			# Crimson cross front & back
-			var cross_mat: ShaderMaterial = MeshFactory.make_cel_material(Color(0.95, 0.16, 0.16), 0.25, Color(0.95, 0.18, 0.16), 1.4, 0.0)
+			var cross_mat: ShaderMaterial = MeshFactory.make_cel_material(Color(0.95, 0.16, 0.16), 0.28, Color(0.95, 0.18, 0.16), 0.95, 0.0)
 			for sz in [-0.14, 0.14]:
 				MeshFactory.add_box(_visual, Vector3(0.1, 0.26, 0.03), Vector3(0.0, 0.0, sz), cross_mat)
 				MeshFactory.add_box(_visual, Vector3(0.26, 0.1, 0.03), Vector3(0.0, 0.0, sz), cross_mat)

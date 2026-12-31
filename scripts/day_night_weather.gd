@@ -208,33 +208,33 @@ func _update_lighting() -> void:
 	var storm_w: float = clampf((_rain_intensity - 0.45) / 0.55, 0.0, 1.0)
 
 	# Base palette blend: Night -> Day -> Golden Hour Dusk
-	var night_top := Color(0.03, 0.05, 0.12)
-	var night_hor := Color(0.1, 0.15, 0.26)
-	var night_fog := Color(0.06, 0.09, 0.16)
+	var night_top := Color(0.03, 0.055, 0.14)
+	var night_hor := Color(0.09, 0.17, 0.30)
+	var night_fog := Color(0.06, 0.10, 0.18)
 
-	var day_top := Color(0.24, 0.36, 0.54)
-	var day_hor := Color(0.64, 0.70, 0.76)
+	var day_top := Color(0.24, 0.38, 0.58)
+	var day_hor := Color(0.68, 0.72, 0.76)
 	var day_fog := Color(0.42, 0.48, 0.56)
 
-	var dusk_top := Color(0.16, 0.14, 0.34)
-	var dusk_hor := Color(0.95, 0.46, 0.2)
-	var dusk_fog := Color(0.42, 0.25, 0.24)
+	var dusk_top := Color(0.14, 0.14, 0.36)
+	var dusk_hor := Color(0.96, 0.48, 0.22)
+	var dusk_fog := Color(0.40, 0.24, 0.24)
 
-	var sky_top: Color = night_top.lerp(day_top, day_w).lerp(dusk_top, dusk_w * 0.88)
-	var sky_hor: Color = night_hor.lerp(day_hor, day_w).lerp(dusk_hor, dusk_w * 0.92)
+	var sky_top: Color = night_top.lerp(day_top, day_w).lerp(dusk_top, dusk_w * 0.9)
+	var sky_hor: Color = night_hor.lerp(day_hor, day_w).lerp(dusk_hor, dusk_w * 0.94)
 	var fog_col: Color = night_fog.lerp(day_fog, day_w).lerp(dusk_fog, dusk_w * 0.85)
 
 	# Overcast storm desaturation / moody teal-slate tint
-	sky_top = sky_top.lerp(Color(0.09, 0.12, 0.17), storm_w * 0.58)
-	sky_hor = sky_hor.lerp(Color(0.24, 0.29, 0.36), storm_w * 0.52)
-	fog_col = fog_col.lerp(Color(0.14, 0.18, 0.24), storm_w * 0.52)
+	sky_top = sky_top.lerp(Color(0.08, 0.12, 0.18), storm_w * 0.55)
+	sky_hor = sky_hor.lerp(Color(0.22, 0.28, 0.36), storm_w * 0.48)
+	fog_col = fog_col.lerp(Color(0.13, 0.18, 0.25), storm_w * 0.48)
 
-	# Lightning illuminates horizon and fog briefly
+	# Lightning illuminates horizon and fog briefly (clamped to prevent whiteout)
 	if _lightning_flash > 0.01:
 		var flash_t: float = clampf(_lightning_flash / 3.2, 0.0, 1.0)
-		sky_top = sky_top.lerp(Color(0.62, 0.72, 0.95), flash_t * 0.65)
-		sky_hor = sky_hor.lerp(Color(0.84, 0.9, 1.0), flash_t * 0.75)
-		fog_col = fog_col.lerp(Color(0.48, 0.56, 0.74), flash_t * 0.45)
+		sky_top = sky_top.lerp(Color(0.55, 0.68, 0.92), flash_t * 0.58)
+		sky_hor = sky_hor.lerp(Color(0.76, 0.86, 0.98), flash_t * 0.68)
+		fog_col = fog_col.lerp(Color(0.42, 0.52, 0.70), flash_t * 0.42)
 
 	sky_mat.sky_top_color = sky_top
 	sky_mat.sky_horizon_color = sky_hor
@@ -242,25 +242,25 @@ func _update_lighting() -> void:
 	env.fog_light_color = fog_col
 
 	if elev > 0.0:
-		sun_light.rotation_degrees.x = -lerpf(11.0, 62.0, elev)
+		sun_light.rotation_degrees.x = -lerpf(12.0, 62.0, elev)
 		sun_light.rotation_degrees.y = lerpf(-58.0, 38.0, clampf((h - 6.0) / 12.0, 0.0, 1.0))
-		var warm_sun: Color = Color(1.0, 0.56, 0.26).lerp(Color(0.98, 0.94, 0.86), clampf(elev * 1.45, 0.0, 1.0))
-		sun_light.light_color = warm_sun.lerp(Color(0.72, 0.82, 0.96), storm_w * 0.5)
-		sun_light.light_energy = lerpf(0.72, 1.42, elev) * lerpf(1.0, 0.68, storm_w) + _lightning_flash
+		var warm_sun: Color = Color(1.0, 0.58, 0.28).lerp(Color(0.98, 0.95, 0.88), clampf(elev * 1.45, 0.0, 1.0))
+		sun_light.light_color = warm_sun.lerp(Color(0.72, 0.82, 0.96), storm_w * 0.46)
+		sun_light.light_energy = lerpf(0.82, 1.48, elev) * lerpf(1.0, 0.72, storm_w) + minf(_lightning_flash, 2.2)
 	else:
-		# Crisp cool teal-blue moonlight for comic silhouette readability at night
-		sun_light.rotation_degrees.x = -40.0
-		sun_light.rotation_degrees.y = -32.0
-		sun_light.light_color = Color(0.36, 0.5, 0.84)
-		sun_light.light_energy = 0.34 * lerpf(1.0, 0.78, storm_w) + _lightning_flash
+		# Crisp cool teal-blue moonlight for sculpted silhouette readability at night
+		sun_light.rotation_degrees.x = -38.0
+		sun_light.rotation_degrees.y = -36.0
+		sun_light.light_color = Color(0.40, 0.56, 0.90)
+		sun_light.light_energy = 0.42 * lerpf(1.0, 0.82, storm_w) + minf(_lightning_flash, 2.2)
 
-	var base_amb: float = lerpf(0.32, 0.76, day_w)
-	base_amb = lerpf(base_amb, 0.56, dusk_w * 0.6)
-	base_amb *= lerpf(1.0, 0.78, storm_w)
-	env.ambient_light_energy = base_amb + _lightning_flash * 0.28
+	var base_amb: float = lerpf(0.35, 0.78, day_w)
+	base_amb = lerpf(base_amb, 0.58, dusk_w * 0.55)
+	base_amb *= lerpf(1.0, 0.82, storm_w)
+	env.ambient_light_energy = base_amb + minf(_lightning_flash, 2.2) * 0.24
 
-	var min_fog: float = 0.0068 if _preset == "low" else 0.0085
-	var max_fog: float = 0.0145 if _preset == "low" else 0.0195
+	var min_fog: float = 0.0062 if _preset == "low" else 0.0078
+	var max_fog: float = 0.0125 if _preset == "low" else 0.0165
 	env.fog_density = lerpf(min_fog, max_fog, _rain_intensity)
 
 

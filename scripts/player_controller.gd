@@ -20,6 +20,10 @@ var _muzzle_timer: float = 0.0
 var _tracers: Array[MeshInstance3D] = []
 var _tracer_timers: Array[float] = []
 var _shell_particles: CPUParticles3D
+var _impact_pool: Array[CPUParticles3D] = []
+var _impact_idx: int = 0
+var _throw_arc_dots: Array[MeshInstance3D] = []
+var _throw_arc_mat: StandardMaterial3D
 var _fp_weapon_holder: Node3D
 var _fp_weapon_mesh: Node3D
 var _tp_weapon_mesh: Node3D
@@ -28,7 +32,11 @@ var _bat_node: Node3D
 # Public HUD-facing gunfeel state
 var current_spread: float = 0.02
 var is_reloading: bool = false
+var is_aiming_throw: bool = false
 var active_muzzle_scale: float = 1.0
+var _reload_stage: String = ""
+var _reload_mid_cue_done: bool = false
+var _reload_end_cue_done: bool = false
 
 # Inputs (driven by mobile HUD or desktop keyboard/mouse fallback)
 var move_input: Vector2 = Vector2.ZERO
@@ -41,6 +49,7 @@ var _reload_timer: float = 0.0
 var _reload_duration: float = 1.0
 var _melee_timer: float = 0.0
 var _melee_combo_dir: int = 1
+var _melee_lunge: Vector3 = Vector3.ZERO
 var _step_timer: float = 0.0
 var _shell_clink_timer: float = -1.0
 var _shake: float = 0.0
@@ -56,6 +65,8 @@ var _bloom: float = 0.0
 var _gun_kick_z: float = 0.0
 var _gun_kick_pitch: float = 0.0
 var _hitstop_timer: float = 0.0
+var _sprint_blend: float = 0.0
+var _aim_assist_friction: float = 1.0
 
 var active_vehicle: VehicleController = null
 var _nearby_interact_kind: String = ""
@@ -188,6 +199,49 @@ func _ready() -> void:
 		_tracers.append(tm)
 		_tracer_timers.append(0.0)
 
+	# Reusable bullet impact spark/dust/blood particle pool
+	for i in range(4):
+		var ip := CPUParticles3D.new()
+		ip.one_shot = true
+		ip.explosiveness = 1.0
+		ip.amount = 7
+		ip.lifetime = 0.28
+		ip.emitting = false
+		ip.top_level = true
+		var ibox := BoxMesh.new()
+		ibox.size = Vector3(0.06, 0.06, 0.06)
+		var imat := StandardMaterial3D.new()
+		imat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		imat.albedo_color = Color(1.0, 0.78, 0.28)
+		ibox.material = imat
+		ip.mesh = ibox
+		ip.direction = Vector3.UP
+		ip.spread = 68.0
+		ip.initial_velocity_min = 2.2
+		ip.initial_velocity_max = 5.4
+		ip.gravity = Vector3(0, -11.0, 0)
+		add_child(ip)
+		_impact_pool.append(ip)
+
+	# Live 3D throwable trajectory arc preview dots
+	_throw_arc_mat = StandardMaterial3D.new()
+	_throw_arc_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_throw_arc_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_throw_arc_mat.albedo_color = Color(1.0, 0.72, 0.22, 0.85)
+	var dot_mesh := SphereMesh.new()
+	dot_mesh.radius = 0.1
+	dot_mesh.height = 0.2
+	dot_mesh.radial_segments = 6
+	dot_mesh.rings = 4
+	dot_mesh.material = _throw_arc_mat
+	for i in range(8):
+		var dot := MeshInstance3D.new()
+		dot.mesh = dot_mesh
+		dot.visible = false
+		dot.top_level = true
+		add_child(dot)
+		_throw_arc_dots.append(dot)
+
 	GameState.weapon_changed.connect(_on_weapon_changed)
 	_swap_weapon_visuals(GameState.current_weapon)
 
@@ -198,6 +252,9 @@ func _ready() -> void:
 func _on_weapon_changed(weapon_id: String) -> void:
 	_reload_timer = 0.0
 	is_reloading = false
+	_reload_stage = ""
+	_reload_mid_cue_done = false
+	_reload_end_cue_done = false
 	_bloom = 0.0
 	_recoil_pitch_kick = 0.0
 	_recoil_yaw_kick = 0.0
@@ -270,6 +327,17 @@ func get_reload_progress() -> float:
 	return clampf(1.0 - (_reload_timer / _reload_duration), 0.0, 1.0)
 
 
+func get_reload_stage() -> String:
+	return _reload_stage if is_reloading else ""
+
+
+func set_throw_preview_active(active: bool) -> void:
+	is_aiming_throw = active and active_vehicle == null and int(GameState.throwables.get(GameState.current_throwable, 0)) > 0
+	if not is_aiming_throw:
+		for dot in _throw_arc_dots:
+			dot.visible = false
+
+
 func get_throw_arc_points(steps: int = 8) -> PackedVector3Array:
 	var pts := PackedVector3Array()
 	var start_pos: Vector3 = global_position + Vector3(0, 1.5, 0) - global_transform.basis.z * 0.8
@@ -282,6 +350,113 @@ func get_throw_arc_points(steps: int = 8) -> PackedVector3Array:
 		if p.y <= 0.08:
 			break
 	return pts
+
+
+func _update_throw_arc_preview() -> void:
+	if not is_aiming_throw or active_vehicle != null or _is_in_title_screen():
+		for dot in _throw_arc_dots:
+			dot.visible = false
+		return
+	var kind: String = GameState.current_throwable
+	if _throw_arc_mat != null:
+		_throw_arc_mat.albedo_color = Color(1.0, 0.22, 0.2, 0.9) if kind == "flare" else (Color(1.0, 0.54, 0.12, 0.88) if kind == "molotov" else Color(1.0, 0.78, 0.26, 0.85))
+	var pts: PackedVector3Array = get_throw_arc_points(_throw_arc_dots.size())
+	for i in range(_throw_arc_dots.size()):
+		var dot: MeshInstance3D = _throw_arc_dots[i]
+		if i < pts.size():
+			dot.visible = true
+			dot.global_position = pts[i]
+			var s: float = lerpf(0.75, 1.45, float(i) / maxf(1.0, float(_throw_arc_dots.size() - 1)))
+			dot.scale = Vector3.ONE * s
+		else:
+			dot.visible = false
+
+
+func _spawn_impact(pos: Vector3, normal: Vector3, kind: String) -> void:
+	if _impact_pool.is_empty():
+		return
+	var ip: CPUParticles3D = _impact_pool[_impact_idx]
+	_impact_idx = (_impact_idx + 1) % _impact_pool.size()
+	ip.global_position = pos + normal * 0.04
+	var d: Vector3 = normal.normalized() if normal.length() > 0.01 else Vector3.UP
+	ip.direction = d
+	var col := Color(0.84, 0.82, 0.76) # Asphalt/stone dust default
+	match kind:
+		"metal":
+			col = Color(1.0, 0.86, 0.32)
+			ip.initial_velocity_min = 3.2
+			ip.initial_velocity_max = 6.8
+			ip.lifetime = 0.22
+		"flesh":
+			col = Color(0.72, 0.09, 0.11)
+			ip.initial_velocity_min = 1.8
+			ip.initial_velocity_max = 4.2
+			ip.lifetime = 0.32
+		_:
+			ip.initial_velocity_min = 1.6
+			ip.initial_velocity_max = 3.6
+			ip.lifetime = 0.28
+	var bm := ip.mesh as BoxMesh
+	if bm != null and bm.material is StandardMaterial3D:
+		(bm.material as StandardMaterial3D).albedo_color = col
+	ip.restart()
+	ip.emitting = true
+
+
+func _play_surface_footstep() -> void:
+	var gx: float = absf(fposmod(global_position.x + 28.0, 56.0) - 28.0)
+	var gz: float = absf(fposmod(global_position.z + 28.0, 56.0) - 28.0)
+	var on_road: bool = (gx < 7.0) or (gz < 7.0)
+	var target_key: String = "footstep_asphalt" if on_road else "footstep_gravel"
+	var streams_v: Variant = AudioSynth.get("_streams")
+	if streams_v is Dictionary and (streams_v as Dictionary).has(target_key):
+		AudioSynth.play(target_key, -15.5, 0.16)
+	else:
+		AudioSynth.play("step", -16.0, 0.18)
+
+
+func _is_in_title_screen() -> bool:
+	var hud: Node = get_tree().get_first_node_in_group("hud")
+	if hud != null and hud.has_method("is_in_title"):
+		return bool(hud.call("is_in_title"))
+	return false
+
+
+func _find_aim_assist_target(origin: Vector3, base_dir: Vector3, max_range: float, max_angle_deg: float) -> Vector3:
+	if not GameState.aim_assist_enabled or camera_mode == CameraMode.ISOMETRIC:
+		return Vector3.INF
+	var min_dot: float = cos(deg_to_rad(max_angle_deg))
+	var best_dot: float = min_dot
+	var best_pos: Vector3 = Vector3.INF
+	for z in get_tree().get_nodes_in_group("zombies"):
+		if z is Node3D:
+			var zn := z as Node3D
+			if bool(zn.get("is_dead")):
+				continue
+			var arch: String = str(zn.get("archetype"))
+			var aim_h: float = 1.9 if arch == "brute" else (0.32 if arch == "crawler" else 1.25)
+			var target_pt: Vector3 = zn.global_position + Vector3(0.0, aim_h, 0.0)
+			var to_z: Vector3 = target_pt - origin
+			var dist: float = to_z.length()
+			if dist < 1.2 or dist > max_range:
+				continue
+			var dt: float = base_dir.dot(to_z / dist)
+			if dt > best_dot:
+				best_dot = dt
+				best_pos = target_pt
+	return best_pos
+
+
+func _find_explosive_barrel(collider: Object) -> Node:
+	if collider == null or not (collider is Node):
+		return null
+	var n := collider as Node
+	if n.is_in_group("explosive_barrels") and n.has_method("take_damage"):
+		return n
+	var p: Node = n.get_parent()
+	if p != null and p.is_in_group("explosive_barrels") and p.has_method("take_damage"):
+		return p
+	return null
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -306,6 +481,12 @@ func _unhandled_input(event: InputEvent) -> void:
 func _physics_process(delta: float) -> void:
 	_update_timers(delta)
 	_update_survival_stats(delta)
+	if _is_in_title_screen():
+		_update_throw_arc_preview()
+		_animate_survivor(delta, 0.0)
+		_animate_weapons(delta, 0.0)
+		_update_camera(delta)
+		return
 	_read_keyboard_fallback()
 
 	if active_vehicle != null:
@@ -313,6 +494,7 @@ func _physics_process(delta: float) -> void:
 		active_vehicle.throttle_input = move_input.y
 		active_vehicle.steer_input = move_input.x
 		_fp_weapon_holder.visible = false
+		_update_throw_arc_preview()
 		_update_camera(delta)
 		return
 
@@ -333,8 +515,9 @@ func _physics_process(delta: float) -> void:
 	if move_dir.length() > 1.0:
 		move_dir = move_dir.normalized()
 
-	velocity.x = move_dir.x * speed
-	velocity.z = move_dir.z * speed
+	velocity.x = move_dir.x * speed + _melee_lunge.x
+	velocity.z = move_dir.z * speed + _melee_lunge.z
+	_melee_lunge = _melee_lunge.lerp(Vector3.ZERO, minf(1.0, delta * 11.0))
 	if not is_on_floor():
 		velocity.y -= 20.0 * delta
 	else:
@@ -348,13 +531,15 @@ func _physics_process(delta: float) -> void:
 
 	# Footstep & noise meter
 	var spd: float = Vector2(velocity.x, velocity.z).length()
+	var wants_sprint_pose: bool = is_sprinting and spd > 5.8 and not is_firing and not is_ads
+	_sprint_blend = lerpf(_sprint_blend, 1.0 if wants_sprint_pose else 0.0, minf(1.0, delta * 10.0))
 	if spd > 1.0:
 		var foot_noise: float = 4.0 if GameState.is_crouching else (16.0 if is_sprinting else 9.0)
 		GameState.noise_level = maxf(GameState.noise_level, foot_noise)
 		_step_timer -= delta
 		if _step_timer <= 0.0:
 			_step_timer = 0.28 if is_sprinting else 0.44
-			AudioSynth.play("step", -16.0, 0.18)
+			_play_surface_footstep()
 	GameState.noise_level = maxf(0.0, GameState.noise_level - delta * 24.0)
 
 	# Dynamic crosshair spread calculation
@@ -366,8 +551,16 @@ func _physics_process(delta: float) -> void:
 	var target_spread: float = (base_sp + move_pen + _bloom) * (0.42 if is_ads else 1.0)
 	current_spread = lerpf(current_spread, target_spread, minf(1.0, delta * 14.0))
 
+	# Gentle reticle friction when aiming near a living zombie (mobile aim-assist option)
+	if GameState.aim_assist_enabled and camera_mode != CameraMode.ISOMETRIC:
+		var aa_pt: Vector3 = _find_aim_assist_target(camera.global_position, -camera.global_transform.basis.z, float(stats["range"]), 6.5)
+		_aim_assist_friction = 0.62 if aa_pt != Vector3.INF else 1.0
+	else:
+		_aim_assist_friction = 1.0
+
 	_animate_survivor(delta, spd)
 	_animate_weapons(delta, spd)
+	_update_throw_arc_preview()
 	_update_camera(delta)
 	_update_interact_context()
 
@@ -427,11 +620,26 @@ func _update_timers(delta: float) -> void:
 	if _reload_timer > 0.0:
 		_reload_timer -= delta
 		is_reloading = true
+		var prog: float = get_reload_progress()
+		if prog < 0.35:
+			_reload_stage = "MAG OUT"
+		elif prog < 0.80:
+			_reload_stage = "MAG IN"
+			if not _reload_mid_cue_done:
+				_reload_mid_cue_done = true
+				AudioSynth.play("reload", -9.0, 0.12)
+		else:
+			_reload_stage = "CHAMBER"
+			if not _reload_end_cue_done:
+				_reload_end_cue_done = true
+				AudioSynth.play("empty_click", -8.0, 0.08)
 		if _reload_timer <= 0.0:
 			_finish_reload()
 
 
 func _update_survival_stats(delta: float) -> void:
+	if _is_in_title_screen():
+		return
 	GameState.hunger = maxf(0.0, GameState.hunger - delta * 0.095)
 	GameState.thirst = maxf(0.0, GameState.thirst - delta * 0.13)
 	if GameState.hunger <= 0.0 or GameState.thirst <= 0.0:
@@ -464,9 +672,9 @@ func _animate_weapons(delta: float, speed: float) -> void:
 		_bob_t += delta * (10.5 if is_sprinting else 6.8)
 	else:
 		_bob_t += delta * 1.6
-	var bob_amp: float = (0.024 if is_sprinting else 0.012) if speed > 0.25 else 0.003
+	var bob_amp: float = (0.022 if is_sprinting else 0.011) if speed > 0.25 else 0.003
 	if is_ads:
-		bob_amp *= 0.28
+		bob_amp *= 0.25
 	var bob_x: float = cos(_bob_t * 0.5) * bob_amp
 	var bob_y: float = absf(sin(_bob_t)) * bob_amp
 
@@ -476,21 +684,36 @@ func _animate_weapons(delta: float, speed: float) -> void:
 		tp_pivot.position = Vector3(0.26, 1.15 + bob_y * 0.7, -0.45 + _gun_kick_z)
 		tp_pivot.rotation.x = _gun_kick_pitch
 
-	# First-person viewmodel positioning
+	# First-person viewmodel positioning (per-weapon clean sightline + sprint-to-fire drop)
 	if _fp_weapon_holder != null:
 		_fp_weapon_holder.visible = (camera_mode == CameraMode.FIRST_PERSON) and (active_vehicle == null)
 		if _fp_weapon_holder.visible:
-			var target_pos: Vector3 = Vector3(0.0, -0.17, -0.36) if is_ads else Vector3(0.26, -0.24, -0.5)
+			var wid: String = GameState.current_weapon
+			var hip_pos := Vector3(0.26, -0.24, -0.50)
+			var ads_pos := Vector3(0.0, -0.175, -0.36)
+			match wid:
+				"pistol", "revolver":
+					hip_pos = Vector3(0.23, -0.21, -0.46)
+					ads_pos = Vector3(0.0, -0.145, -0.34)
+				"shotgun":
+					hip_pos = Vector3(0.27, -0.25, -0.52)
+					ads_pos = Vector3(0.0, -0.18, -0.38)
+				"sniper":
+					hip_pos = Vector3(0.28, -0.26, -0.58)
+					ads_pos = Vector3(0.0, -0.205, -0.44)
+			var target_pos: Vector3 = ads_pos if is_ads else hip_pos
 			if is_reloading:
 				target_pos.y -= 0.16
-			target_pos += Vector3(bob_x, -bob_y, _gun_kick_z * 1.45)
+			target_pos += Vector3(bob_x - _sprint_blend * 0.06, -bob_y - _sprint_blend * 0.09, _gun_kick_z * 1.45)
 			_fp_weapon_holder.position = _fp_weapon_holder.position.lerp(target_pos, minf(1.0, delta * 15.0))
 			var reload_tilt: float = -0.55 if is_reloading else 0.0
-			_fp_weapon_holder.rotation.x = lerpf(_fp_weapon_holder.rotation.x, _gun_kick_pitch * 1.35 + reload_tilt, minf(1.0, delta * 16.0))
+			var sprint_tilt: float = -0.28 * _sprint_blend
+			_fp_weapon_holder.rotation.x = lerpf(_fp_weapon_holder.rotation.x, _gun_kick_pitch * 1.35 + reload_tilt + sprint_tilt, minf(1.0, delta * 16.0))
+			_fp_weapon_holder.rotation.y = lerpf(_fp_weapon_holder.rotation.y, 0.34 * _sprint_blend, minf(1.0, delta * 12.0))
 
 
 func add_look_delta(delta_px: Vector2) -> void:
-	var sens: float = GameState.look_sensitivity
+	var sens: float = GameState.look_sensitivity * _aim_assist_friction
 	if is_ads:
 		var stats: Dictionary = GameState.get_weapon_stats(GameState.current_weapon)
 		var fov_scale: float = float(stats.get("ads_fov", 52.0)) / 68.0
@@ -619,10 +842,19 @@ func _fire_weapon() -> void:
 	var hs_mult: float = float(stats.get("hs_mult", 1.85))
 	var armor_pierce: float = float(stats.get("armor_pierce", 0.45))
 	var sp: float = current_spread
+	# Subtle mobile aim-assist snap cone (4.5° max, ADS/touch friendly, never auto-aiming)
+	if GameState.aim_assist_enabled and camera_mode != CameraMode.ISOMETRIC:
+		var snap_cone: float = 4.6 if is_ads else 3.2
+		var aa_target: Vector3 = _find_aim_assist_target(origin, base_dir, float(stats["range"]), snap_cone)
+		if aa_target != Vector3.INF:
+			var aa_dir: Vector3 = (aa_target - origin).normalized()
+			base_dir = base_dir.slerp(aa_dir, 0.55 if is_ads else 0.35).normalized()
+
 	var any_hit: bool = false
 	var any_head: bool = false
 	var any_kill: bool = false
 	var any_ricochet: bool = false
+	var any_barrel: bool = false
 
 	for p in range(pellets):
 		var dir: Vector3 = (base_dir + Vector3(randf_range(-sp, sp), randf_range(-sp, sp), randf_range(-sp, sp))).normalized()
@@ -633,8 +865,14 @@ func _fire_weapon() -> void:
 		var res: Dictionary = space.intersect_ray(query)
 		if res.size() > 0:
 			hit_end = res["position"] as Vector3
+			var hit_normal: Vector3 = res.get("normal", Vector3.UP) as Vector3
 			var collider: Object = res["collider"] as Object
-			if collider is Node and (collider as Node).is_in_group("zombies") and collider.has_method("take_damage"):
+			var barrel_node: Node = _find_explosive_barrel(collider)
+			if barrel_node != null:
+				barrel_node.call("take_damage", float(stats["damage"]), false, global_position)
+				any_barrel = true
+				_spawn_impact(hit_end, hit_normal, "metal")
+			elif collider is Node and (collider as Node).is_in_group("zombies") and collider.has_method("take_damage"):
 				var z_node := collider as Node3D
 				if not bool(z_node.get("is_dead")):
 					var arch: String = str(z_node.get("archetype"))
@@ -642,6 +880,7 @@ func _fire_weapon() -> void:
 					var hs_thresh: float = 2.25 if arch == "brute" else (0.42 if arch == "crawler" else 1.32)
 					var is_head: bool = rel_y > hs_thresh
 					var dmg: float = float(stats["damage"])
+					var hit_metal: bool = false
 					if is_head:
 						# Scale relative to ZombieAI's built-in 1.85x headshot bonus so weapons feel distinct
 						dmg *= (hs_mult / 1.85)
@@ -650,10 +889,12 @@ func _fire_weapon() -> void:
 						var to_src: Vector3 = (global_position - z_node.global_position).normalized()
 						if z_fwd.dot(to_src) > 0.35:
 							any_ricochet = true
+							hit_metal = true
 							# Allow high-pierce weapons (sniper/revolver/heavy_barrel) to punch through Riot shield better
 							dmg *= lerpf(1.0, 1.0 / 0.45, armor_pierce) * 0.85
 
 					z_node.call("take_damage", dmg, is_head, global_position)
+					_spawn_impact(hit_end, hit_normal, "metal" if hit_metal else "flesh")
 					any_hit = true
 					if is_head:
 						any_head = true
@@ -662,6 +903,8 @@ func _fire_weapon() -> void:
 						any_kill = true
 						var k_label: String = "%s HS" % arch.to_upper() if is_head else "%s DOWN" % arch.to_upper()
 						GameState.emit_hit_confirmed(is_head, true, k_label, arch in ["brute", "riot"])
+			else:
+				_spawn_impact(hit_end, hit_normal, "dust")
 
 		if p < _tracers.size():
 			_spawn_tracer(p, start_visual, hit_end)
@@ -680,6 +923,9 @@ func _fire_weapon() -> void:
 				_hitstop_timer = 0.032
 		else:
 			GameState.emit_hit_confirmed(any_head, false)
+	elif any_barrel:
+		AudioSynth.play("armor_ricochet", -3.0, 0.12)
+		GameState.emit_hit_confirmed(false, false)
 
 	if not bool(stats["auto"]):
 		is_firing = false
@@ -711,6 +957,9 @@ func start_reload() -> void:
 		return
 	_reload_duration = float(stats["reload_time"])
 	_reload_timer = _reload_duration
+	_reload_stage = "MAG OUT"
+	_reload_mid_cue_done = false
+	_reload_end_cue_done = false
 	is_reloading = true
 	AudioSynth.play("reload", -4.0)
 	GameState.push_notification("RELOADING...", Color(0.95, 0.88, 0.45))
@@ -718,6 +967,9 @@ func start_reload() -> void:
 
 func _finish_reload() -> void:
 	is_reloading = false
+	_reload_stage = ""
+	_reload_mid_cue_done = false
+	_reload_end_cue_done = false
 	var wid: String = GameState.current_weapon
 	var stats: Dictionary = GameState.get_weapon_stats(wid)
 	var ammo_type: String = str(stats["ammo_type"])
@@ -730,12 +982,22 @@ func _finish_reload() -> void:
 
 
 func perform_melee() -> void:
-	if _melee_timer > 0.0 or active_vehicle != null:
+	if _melee_timer > 0.0 or active_vehicle != null or _is_in_title_screen():
 		return
 	_melee_timer = 0.40
 	var combo_sign: float = float(_melee_combo_dir)
 	_melee_combo_dir = -_melee_combo_dir
+	var has_stam: bool = GameState.stamina >= 10.0
+	if has_stam:
+		GameState.stamina = maxf(0.0, GameState.stamina - 10.0)
 	AudioSynth.play("melee", -3.0, 0.14)
+
+	# Crisp forward step lunge on swing
+	var fwd: Vector3 = -global_transform.basis.z
+	fwd.y = 0.0
+	if fwd.length() > 0.01:
+		fwd = fwd.normalized()
+	_melee_lunge = fwd * (4.6 if has_stam else 1.8)
 
 	var pivot: Node3D = _rig.get("weapon_pivot") as Node3D
 	if _bat_node != null and pivot != null:
@@ -749,7 +1011,7 @@ func perform_melee() -> void:
 		)
 
 	# L4D2-style ~110° forward cleave hitting up to 3 zombies + shove knockback
-	var fwd: Vector3 = -global_transform.basis.z
+	var dmg: float = 58.0 if has_stam else 38.0
 	var hits: int = 0
 	var any_kill: bool = false
 	for z in get_tree().get_nodes_in_group("zombies"):
@@ -762,14 +1024,23 @@ func perform_melee() -> void:
 			var diff: Vector3 = zn.global_position - global_position
 			diff.y = 0.0
 			var d: float = diff.length()
-			if d < 3.25 and (d < 0.5 or fwd.dot(diff.normalized()) > 0.08):
+			if d < 3.35 and (d < 0.55 or fwd.dot(diff.normalized()) > 0.08):
 				hits += 1
 				var arch: String = str(zn.get("archetype"))
-				zn.call("take_damage", 56.0, false, global_position)
+				zn.call("take_damage", dmg, false, global_position)
+				_spawn_impact(zn.global_position + Vector3(0, 1.15, 0), -fwd, "flesh")
 				var now_dead: bool = bool(zn.get("is_dead"))
 				if now_dead:
 					any_kill = true
 					GameState.emit_hit_confirmed(false, true, "%s BAT" % arch.to_upper(), arch in ["brute", "riot"])
+	for b in get_tree().get_nodes_in_group("explosive_barrels"):
+		if b is Node3D and is_instance_valid(b) and b.has_method("take_damage"):
+			var bd := b as Node3D
+			var bdiff: Vector3 = bd.global_position - global_position
+			bdiff.y = 0.0
+			if bdiff.length() < 3.0 and (bdiff.length() < 0.5 or fwd.dot(bdiff.normalized()) > 0.1):
+				b.call("take_damage", 35.0, false, global_position)
+				_spawn_impact(bd.global_position + Vector3(0, 0.7, 0), -fwd, "metal")
 	if hits > 0:
 		AudioSynth.play("melee_hit", -1.5, 0.12)
 		if any_kill:
@@ -782,8 +1053,9 @@ func perform_melee() -> void:
 
 
 func throw_current() -> void:
-	if active_vehicle != null:
+	if active_vehicle != null or _is_in_title_screen():
 		return
+	set_throw_preview_active(false)
 	var kind: String = GameState.current_throwable
 	if int(GameState.throwables.get(kind, 0)) <= 0:
 		GameState.push_notification("NO %sS LEFT" % kind.to_upper(), Color(1.0, 0.48, 0.35))
@@ -859,7 +1131,7 @@ func add_camera_shake(amount: float) -> void:
 
 
 func receive_zombie_hit(dmg: float, source_pos: Vector3 = Vector3.ZERO) -> void:
-	if active_vehicle != null:
+	if active_vehicle != null or _is_in_title_screen():
 		return
 	_hurt_flash = 0.45
 	_shake = minf(0.7, _shake + 0.35)
